@@ -223,12 +223,12 @@ function flyUpdate(dt) {
   for (let i = 0; i < 3; i++) { cam.pos[i] = lerp(cam.pos[i], want[i], k); cam.look[i] = lerp(cam.look[i], look[i], k); }
   cam.fov = lerp(cam.fov, F.mode === 'route' ? 62 : 55, k); cam.up = null;
 }
-$('mapwrap').addEventListener('click', () => flyEnter());
-$('flyGo').addEventListener('click', () => flyEnter());
-$('flyExit').addEventListener('click', () => flyExit());
-$('flyRoute').addEventListener('click', () => flySetMode('route'));
-$('flyOrbit').addEventListener('click', () => flySetMode('orbit'));
-$('flySpeed').addEventListener('click', () => {
+$('mapwrap')?.addEventListener('click', () => flyEnter());
+$('flyGo')?.addEventListener('click', () => flyEnter());
+$('flyExit')?.addEventListener('click', () => flyExit());
+$('flyRoute')?.addEventListener('click', () => flySetMode('route'));
+$('flyOrbit')?.addEventListener('click', () => flySetMode('orbit'));
+$('flySpeed')?.addEventListener('click', () => {
   if (!state.fly) return;
   const sp = [1, 2, 4], n = sp[(sp.indexOf(state.fly.speed) + 1) % sp.length];
   state.fly.speed = n; $('flySpeed').textContent = n + '×';
@@ -307,7 +307,7 @@ async function boot() {
   drawMapBase();
   $('go').disabled = false; $('go').textContent = IS_TOUCH ? 'Toca para correr' : 'Pulsa para correr (Enter)';
   $('go').onclick = start;
-  $('flyGo').disabled = false;
+  if ($('flyGo')) $('flyGo').disabled = false;
   requestAnimationFrame(loop);
   window.sim = { kart, track, state, renderer };
   const qs = new URLSearchParams(location.search);
