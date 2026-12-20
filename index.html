@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Cáceres Kart · Simulador WebGPU</title>
+<style>
+  :root { --fg: #f5f5f2; --dim: #b8bcc4; --acc: #ffcf2e; --bad: #ff5a4e; --good: #4ee08a; --panel: rgba(12, 16, 24, .62); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0e14; color: var(--fg); font: 15px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  canvas#gfx { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .panel { position: fixed; background: var(--panel); backdrop-filter: blur(6px); border-radius: 10px; padding: 10px 14px; pointer-events: none; }
+  #laps { top: 14px; left: 14px; min-width: 210px; font-variant-numeric: tabular-nums; }
+  #laps .row { display: flex; justify-content: space-between; gap: 18px; }
+  #laps .k { color: var(--dim); }
+  #laps .cur { font-size: 28px; font-weight: 700; letter-spacing: .5px; }
+  #laps .delta.neg { color: var(--good); } #laps .delta.pos { color: var(--bad); }
+  #speed { right: 14px; bottom: 14px; text-align: right; min-width: 170px; }
+  #speed .v { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  #speed .u { color: var(--dim); font-size: 13px; }
+  #rpm { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  #rpm > div { height: 100%; width: 0; background: linear-gradient(90deg, #4ee08a, #ffcf2e 70%, #ff5a4e); }
+  #mapwrap { left: 14px; bottom: 14px; padding: 8px; }
+  #map { display: block; width: 230px; height: 190px; }
+  #msg { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 30px; font-weight: 800; text-shadow: 0 2px 12px rgba(0,0,0,.6); pointer-events: none; opacity: 0; transition: opacity .3s; text-align: center; }
+  #cam { top: 14px; right: 14px; color: var(--dim); font-size: 13px; }
+  #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(10,14,22,.55), rgba(6,8,12,.92)); z-index: 10; }
+  #overlay .card { max-width: 620px; width: calc(100% - 32px); background: rgba(16,20,30,.92); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 26px 28px; }
+  #overlay h1 { margin: 0 0 4px; font-size: 30px; }
+  #overlay h1 span { color: var(--acc); }
+  #overlay p { color: var(--dim); margin: 6px 0 16px; }
+  #overlay table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  #overlay td { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  #overlay td:first-child { color: var(--acc); width: 44%; font-family: ui-monospace, Consolas, monospace; }
+  #overlay button { margin-top: 18px; width: 100%; padding: 12px; font-size: 17px; font-weight: 700; border: 0; border-radius: 10px; background: var(--acc); color: #111; cursor: pointer; }
+  #overlay button:disabled { background: #555; color: #999; cursor: wait; }
+  #err { color: var(--bad); white-space: pre-wrap; }
+  .hidden { display: none !important; }
+  @media (max-width: 700px) { #mapwrap { display: none; } #speed .v { font-size: 34px; } }
+  /* ---- controles táctiles ---- */
+  body.touch { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+  #touch .zone { position: absolute; pointer-events: auto; }
+  #steerZone { left: 0; bottom: 0; width: 50%; height: 62%; }
+  #steerBase { position: absolute; width: 170px; height: 64px; border-radius: 32px; background: rgba(255,255,255,.10); border: 2px solid rgba(255,255,255,.22);
+    left: calc(env(safe-area-inset-left) + 28px); bottom: calc(env(safe-area-inset-bottom) + 28px); transition: opacity .2s; }
+  #steerKnob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px; border-radius: 50%; background: rgba(255,255,255,.75); box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+  #touch button { position: absolute; pointer-events: auto; border: 2px solid rgba(255,255,255,.25); color: #fff; font: 700 15px system-ui, sans-serif; border-radius: 18px; touch-action: none; }
+  #tGas { right: calc(env(safe-area-inset-right) + 22px); bottom: calc(env(safe-area-inset-bottom) + 22px); width: 112px; height: 150px; background: rgba(78,224,138,.30); }
+  #tBrake { right: calc(env(safe-area-inset-right) + 148px); bottom: calc(env(safe-area-inset-bottom) + 22px); width: 96px; height: 96px; background: rgba(255,90,78,.30); }
+  #touch button.on { filter: brightness(1.8); transform: scale(.96); }
+  #tTools { position: absolute; top: calc(env(safe-area-inset-top) + 10px); right: calc(env(safe-area-inset-right) + 10px); display: flex; gap: 8px; pointer-events: auto; }
+  #tTools button { position: static; width: 46px; height: 46px; border-radius: 12px; background: rgba(12,16,24,.6); font-size: 18px; }
+  body.touch #cam { display: none !important; }
+  body.touch #speed { right: auto; left: 50%; transform: translateX(-50%); top: 10px; bottom: auto; min-width: 0; padding: 6px 14px; text-align: center; }
+  body.touch #speed .v { font-size: 30px; }
+  body.touch #laps { min-width: 150px; padding: 6px 10px; font-size: 12px; top: calc(env(safe-area-inset-top) + 10px); left: calc(env(safe-area-inset-left) + 10px); }
+  body.touch #laps .cur { font-size: 19px; }
+  body.touch #mapwrap { display: none; }
+  body.touch #msg { font-size: 22px; top: 26%; }
+  .touchOnly { display: none; } body.touch .touchOnly { display: table-row-group; } body.touch .keysOnly { display: none; }
+  #rotate { display: none; }
+  @media (orientation: portrait) { body.touch.running #rotate { display: grid; position: fixed; inset: 0; z-index: 20; place-items: center; background: rgba(6,8,12,.9); font-size: 20px; text-align: center; padding: 30px; } }
+</style>
+</head>
+<body>
+<canvas id="gfx"></canvas>
+
+<div id="laps" class="panel hidden">
+  <div class="row"><span class="k">Vuelta</span><span id="lapN">–</span></div>
+  <div class="cur" id="lapCur">0:00.000</div>
+  <div class="row"><span class="k">Última</span><span id="lapLast">–</span></div>
+  <div class="row"><span class="k">Mejor</span><span id="lapBest">–</span></div>
+  <div class="row"><span class="k">Delta</span><span id="lapDelta" class="delta">–</span></div>
+</div>
+<div id="cam" class="panel hidden">Cámara: <b id="camName">Persecución</b> · C cambia</div>
+<div id="speed" class="panel hidden">
+  <div class="v" id="spd">0</div><div class="u">km/h · <span id="rpmTxt">0</span> rpm</div>
+  <div id="rpm"><div></div></div>
+</div>
+<div id="mapwrap" class="panel hidden"><canvas id="map" width="460" height="380"></canvas></div>
+<div id="msg"></div>
+
+<div id="touch" class="hidden">
+  <div id="steerZone" class="zone"><div id="steerBase"><div id="steerKnob"></div></div></div>
+  <button id="tBrake">FRENO</button>
+  <button id="tGas">ACELERAR</button>
+  <div id="tTools"><button data-a="cam" aria-label="Cámara">🎥</button><button data-a="reset" aria-label="Volver a la pista">↺</button><button data-a="pause" aria-label="Pausa">❚❚</button><button data-a="fs" aria-label="Pantalla completa">⛶</button></div>
+</div>
+<div id="rotate">Gira el móvil en horizontal ↻</div>
+
+<div id="overlay">
+  <div class="card">
+    <h1>Cáceres Kart <span>· Simulador</span></h1>
+    <p>Trazado real del circuito de Cáceres Kart (≈1.050 m), reconstruido desde la vista satélite. Kart modelado y horneado en Blender. Render en WebGPU.</p>
+    <table>
+      <tbody class="touchOnly">
+      <tr><td>Mitad izquierda</td><td>Arrastra a los lados para girar</td></tr>
+      <tr><td>Verde · Rojo</td><td>Acelerar · frenar</td></tr>
+      <tr><td>🎥 ↺ ❚❚ ⛶</td><td>Cámara · volver a pista · pausa · pantalla completa</td></tr>
+      <tr><td>Consejo</td><td>Pon el móvil en horizontal</td></tr>
+      </tbody>
+      <tbody class="keysOnly">
+      <tr><td>W / ↑</td><td>Acelerar</td></tr>
+      <tr><td>S / ↓</td><td>Frenar · marcha atrás parado</td></tr>
+      <tr><td>A D / ← →</td><td>Dirección</td></tr>
+      <tr><td>Espacio</td><td>Freno de mano</td></tr>
+      <tr><td>C</td><td>Cámara (persecución · casco · TV · dron)</td></tr>
+      <tr><td>R</td><td>Volver a la pista</td></tr>
+      <tr><td>G · M · P</td><td>Fantasma · sonido · pausa</td></tr>
+      <tr><td>O · T</td><td>Piloto automático · ayudas de conducción</td></tr>
+      <tr><td>Mando</td><td>Stick izq. · RT acelera · LT frena · Y cámara</td></tr>
+      </tbody>
+    </table>
+    <div id="err"></div>
+    <button id="go" disabled>Cargando…</button>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
