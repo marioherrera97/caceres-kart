@@ -1,11 +1,18 @@
 // Consultas sobre el trazado: punto más cercano, distancia lateral, progreso de vuelta.
 import data from './trackData.js';
 
+// Índice de trackData en el que está la línea de salida/meta real: la recta junto al
+// Camino de Cáceres-Medellín, justo antes de la horquilla del oeste (pórtico visible en el
+// satélite). Se rota el trazado para que el índice 0 (y s = 0) caiga ahí; el sentido de
+// marcha ya era el correcto (por esa recta hacia el noroeste).
+const START_INDEX = 330;
+const rot = (a) => a.slice(START_INDEX).concat(a.slice(0, START_INDEX));
+
 export class Track {
   constructor() {
     this.data = data;
-    this.P = data.center;
-    this.W = data.width;
+    this.P = rot(data.center);
+    this.W = rot(data.width);
     this.N = this.P.length;
     const N = this.N;
     this.T = []; this.Nrm = []; this.S = new Float64Array(N + 1);

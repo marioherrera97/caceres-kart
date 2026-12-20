@@ -339,13 +339,14 @@ export function buildWorld(track, makeBannerCanvas) {
     [[20, 60, 160]], [[0, 150, 70]], [[230, 120, 30]], [[20, 60, 160]],
   ];
   {
-    const back = -1; // hacia la carretera desde la recta de meta
+    const back = -1; // hacia la carretera desde la recta junto al aparcamiento
+    const fp = [-17.14, -66.85]; // referencia junto a la entrada (antes coincidía con la meta)
     const dirN = [road.nx, road.nz];
     // línea de mástiles paralela a la carretera, entre la pista y el aparcamiento
     for (let k = 0; k < flagSets.length; k++) {
       const t = -30 + k * 7;
-      const x = sp[0] + road.dx * t + dirN[0] * 9 * (back < 0 ? 1 : -1);
-      const z = sp[1] + road.dz * t + dirN[1] * 9 * (back < 0 ? 1 : -1);
+      const x = fp[0] + road.dx * t + dirN[0] * 9 * (back < 0 ? 1 : -1);
+      const z = fp[1] + road.dz * t + dirN[1] * 9 * (back < 0 ? 1 : -1);
       if (track.minDistance(x, z) < 2.5) continue;
       gMetal.cylinder(x, 0, z, 0.04, 6.5, 6, srgb(200, 200, 200), false, 0.03);
       const stripes = flagSets[k];

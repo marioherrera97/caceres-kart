@@ -221,7 +221,8 @@ async function boot() {
 
   kart = new Kart(track, world.colliders, world.boxes);
   try {
-    const saved = JSON.parse(localStorage.getItem('ck_best') || 'null');
+    // v2: la meta se movió a la recta del camino de Medellín; los tiempos y fantasmas anteriores no valen
+    const saved = JSON.parse(localStorage.getItem('ck_best_v2') || 'null');
     if (saved && saved.time && saved.ghost) { state.best = saved.time; state.ghost = saved.ghost; state.ghostBestTime = saved.time; }
   } catch { /* sin almacenamiento */ }
   drawMapBase();
@@ -270,7 +271,7 @@ function updateLaps(now) {
           if (state.best == null || t < state.best) {
             const first = state.best == null;
             state.best = t; state.ghost = state.rec.slice(); state.ghostBestTime = t;
-            try { localStorage.setItem('ck_best', JSON.stringify({ time: t, ghost: state.ghost })); } catch { /* */ }
+            try { localStorage.setItem('ck_best_v2', JSON.stringify({ time: t, ghost: state.ghost })); } catch { /* */ }
             showMsg((first ? 'Vuelta ' : '¡Vuelta rápida! ') + fmt(t), 3, '#4ee08a');
           } else showMsg(fmt(t), 2.2);
         } else if (state.lapStart != null) showMsg('Vuelta inválida', 2, '#ff8a80');
