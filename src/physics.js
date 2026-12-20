@@ -133,7 +133,11 @@ export class Kart {
     let Fyf = -tire(af, K.Cf, Ff, K.peakCf), Fyr = -tire(ar, K.Cr, Fr, K.peakCr);
     if (vx < 0) { Fyf = -Fyf; }
     if (input.handbrake) Fyr *= 0.45;
-    this.slip = Math.max(Math.abs(af), Math.abs(ar));
+    // a muy baja velocidad el ángulo de deriva no está definido (vx → 0): en vez de fuerzas de
+    // neumático se usa la geometría pura de la dirección (modelo cinemático), así parado no gira
+    const kin = 1 - clamp((Math.abs(vx) - 1) / 3, 0, 1); // 1 por debajo de 1 m/s, 0 desde 4 m/s
+    Fyf *= 1 - kin; Fyr *= 1 - kin;
+    this.slip = Math.max(Math.abs(af), Math.abs(ar)) * (1 - kin);
 
     const sp = Math.hypot(vx, vy);
     const drag = 0.5 * K.rho * K.CdA * sp;
@@ -149,6 +153,12 @@ export class Kart {
     this.vx += (this.ax + r * vy) * dt;
     this.vy += (this.ay - r * vx) * dt;
     this.r += (MZ / K.Iz) * dt;
+    if (kin > 0) {
+      // rodadura sin deslizar: guiñada = v·tan(δ)/L y el eje trasero no se desplaza de lado
+      const rK = this.vx * Math.tan(d) / L;
+      this.r += (rK - this.r) * kin;
+      this.vy += (rK * K.b - this.vy) * kin;
+    }
     if (Math.abs(this.vx) < 0.02 && input.throttle <= 0 && input.brake <= 0) this.vx *= 0.9;
 
     // integrar posición
