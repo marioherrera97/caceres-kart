@@ -14,8 +14,8 @@ const fmt = (t) => {
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
 };
 
-const canvas = $('gfx');
-const renderer = new Renderer();
+let canvas = $('gfx');
+let renderer = new Renderer();
 const track = new Track();
 const audio = new EngineAudio();
 
@@ -158,13 +158,25 @@ function readInput() {
 // ---------- carga ----------
 let kart, world, kartModel, staticObjs = [], kartTex;
 async function boot() {
+  // WebGPU si existe; si no (iPhone con iOS < 26, navegadores antiguos), WebGL2. ?gl fuerza WebGL2.
   try {
+    if (new URLSearchParams(location.search).has('gl')) throw new Error('WebGL2 forzado (?gl)');
     await renderer.init(canvas);
   } catch (e) {
-    $('err').textContent = `${e.message}\nUsa Chrome/Edge 113+ (o Firefox/Safari recientes con WebGPU activo) y abre la página desde un servidor local (npm start).`;
-    $('go').textContent = 'WebGPU no disponible';
-    return;
+    console.warn('WebGPU no disponible, usando WebGL2:', e.message);
+    try {
+      const fresh = canvas.cloneNode(false); canvas.replaceWith(fresh); canvas = fresh; // un canvas solo admite un tipo de contexto
+      const { RendererGL } = await import('./renderer_gl.js');
+      renderer = new RendererGL();
+      await renderer.init(canvas);
+    } catch (e2) {
+      console.error(e2);
+      $('err').textContent = `Este navegador no soporta WebGPU ni WebGL2 (${e2.message}).\nUsa Chrome, Edge, Firefox o Safari actualizados.`;
+      $('go').textContent = 'Navegador no compatible';
+      return;
+    }
   }
+  $('backend').textContent = renderer.backend === 'WebGL2' ? 'WebGL2 (modo compatible)' : 'WebGPU';
   addEventListener('resize', () => renderer.resize());
 
   // texturas PBR horneadas en Blender (si existen); si no, el shader usa la versión procedural

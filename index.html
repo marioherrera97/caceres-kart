@@ -10,7 +10,7 @@
   :root { --fg: #f5f5f2; --dim: #b8bcc4; --acc: #ffcf2e; --bad: #ff5a4e; --good: #4ee08a; --panel: rgba(12, 16, 24, .62); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #0b0e14; color: var(--fg); font: 15px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  canvas#gfx { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  canvas#gfx { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .panel { position: fixed; background: var(--panel); backdrop-filter: blur(6px); border-radius: 10px; padding: 10px 14px; pointer-events: none; }
   #laps { top: 14px; left: 14px; min-width: 210px; font-variant-numeric: tabular-nums; }
   #laps .row { display: flex; justify-content: space-between; gap: 18px; }
@@ -94,7 +94,7 @@
 <div id="overlay">
   <div class="card">
     <h1>Cáceres Kart <span>· Simulador</span></h1>
-    <p>Trazado real del circuito de Cáceres Kart (≈1.050 m), reconstruido desde la vista satélite. Kart modelado y horneado en Blender. Render en WebGPU.</p>
+    <p>Trazado real del circuito de Cáceres Kart (≈1.050 m), reconstruido desde la vista satélite. Kart modelado y horneado en Blender. Render: <b id="backend">…</b>.</p>
     <table>
       <tbody class="touchOnly">
       <tr><td>Mitad izquierda</td><td>Arrastra a los lados para girar</td></tr>
