@@ -38,7 +38,12 @@ addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
-  if (!state.running) { if (e.code === 'Enter' && !$('go').disabled) start(); return; }
+  if (state.fly) { if (['Escape', 'KeyV', 'Enter'].includes(e.code)) flyExit(); return; }
+  if (!state.running) {
+    if (e.code === 'Enter' && !$('go').disabled) start();
+    if (e.code === 'KeyV' && !$('go').disabled) flyEnter();
+    return;
+  }
   switch (e.code) {
     case 'KeyC': actions.cam(); break;
     case 'KeyR': actions.reset(); break;
@@ -48,11 +53,13 @@ addEventListener('keydown', (e) => {
     case 'KeyT': state.assistOff = !state.assistOff; showMsg(state.assistOff ? 'Ayudas desactivadas' : 'Ayudas activadas (teclado)', 1.4); break;
     case 'KeyO': state.autopilot = !state.autopilot; showMsg(state.autopilot ? 'Piloto automático' : 'Control manual', 1.4); break;
     case 'KeyF': actions.fs(); break;
+    case 'KeyV': actions.fly(); break;
   }
 });
 const actions = {
   cam() { state.cam = (state.cam + 1) % CAMS.length; $('camName').textContent = CAMS[state.cam]; showMsg('Cámara: ' + CAMS[state.cam], 1); },
   reset() { resetToTrack(); },
+  fly() { flyEnter(); },
   pause() { state.paused = !state.paused; showMsg(state.paused ? 'PAUSA' : '', state.paused ? 1e9 : 0.01); },
   async fs() {
     try {
@@ -155,6 +162,78 @@ function readInput() {
   return { throttle, brake, steer, handbrake, analog, assist: state.assistOff ? false : undefined };
 }
 
+// ---------- sobrevuelo del circuito ----------
+// cámara de dron que recorre el trazado (o lo rodea en panorámica) por encima del propio juego
+let flyPath = null;
+function buildFlyPath() {
+  const N = track.N, W = 22, out = [];
+  for (let i = 0; i < N; i++) { // media móvil del eje: curvas suaves para la cámara
+    let x = 0, z = 0;
+    for (let k = -W; k <= W; k++) { const p = track.P[(i + k + N) % N]; x += p[0]; z += p[1]; }
+    out.push([x / (2 * W + 1), z / (2 * W + 1)]);
+  }
+  let cx = 0, cz = 0, r = 0;
+  for (const [x, z] of track.P) { cx += x / N; cz += z / N; }
+  for (const [x, z] of track.P) r = Math.max(r, Math.hypot(x - cx, z - cz));
+  flyPath = { P: out, cx, cz, r };
+}
+function flyAt(s) { // punto suavizado a distancia s (m) a lo largo de la pista
+  const N = track.N, f = ((s / track.length) * N % N + N) % N, i = Math.floor(f), u = f - i;
+  const a = flyPath.P[i], b = flyPath.P[(i + 1) % N];
+  return [lerp(a[0], b[0], u), lerp(a[1], b[1], u)];
+}
+function flyEnter() {
+  if (state.fly || !kart) return;
+  if (!flyPath) buildFlyPath();
+  const s0 = state.running ? kart.proj.s : 0;
+  state.fly = { mode: 'route', s: s0 - 10, a: Math.atan2(cam.pos[2] - flyPath.cz, cam.pos[0] - flyPath.cx), speed: 1, t: 0, wasMuted: audio.muted };
+  if (audio.ctx) audio.setMuted(true);
+  document.body.classList.add('flying');
+  $('fly').classList.remove('hidden');
+  flySetMode('route'); $('flySpeed').textContent = '1×';
+}
+function flyExit() {
+  if (!state.fly) return;
+  if (audio.ctx) audio.setMuted(state.fly.wasMuted);
+  state.fly = null; cam.yaw = null;
+  document.body.classList.remove('flying');
+  $('fly').classList.add('hidden');
+  last = performance.now() / 1000; acc = 0;
+}
+function flySetMode(m) {
+  if (!state.fly) return;
+  state.fly.mode = m;
+  $('flyRoute').classList.toggle('on', m === 'route'); $('flyOrbit').classList.toggle('on', m === 'orbit');
+}
+function flyUpdate(dt) {
+  const F = state.fly; F.t += dt;
+  const k = 1 - Math.exp(-dt * 2.2);
+  let want, look;
+  if (F.mode === 'route') {
+    F.s += dt * 15 * F.speed;
+    const h = 24 + 9 * Math.sin(F.s / track.length * Math.PI * 6); // sube y baja a lo largo de la vuelta
+    const p = flyAt(F.s - 16), q = flyAt(F.s + 34);
+    want = [p[0], h, p[1]]; look = [q[0], 0, q[1]];
+  } else {
+    F.a += dt * 0.09 * F.speed;
+    const R = flyPath.r * 1.25;
+    want = [flyPath.cx + Math.cos(F.a) * R, 62 + 12 * Math.sin(F.a * 0.7), flyPath.cz + Math.sin(F.a) * R];
+    look = [flyPath.cx, 0, flyPath.cz];
+  }
+  for (let i = 0; i < 3; i++) { cam.pos[i] = lerp(cam.pos[i], want[i], k); cam.look[i] = lerp(cam.look[i], look[i], k); }
+  cam.fov = lerp(cam.fov, F.mode === 'route' ? 62 : 55, k); cam.up = null;
+}
+$('mapwrap').addEventListener('click', () => flyEnter());
+$('flyGo').addEventListener('click', () => flyEnter());
+$('flyExit').addEventListener('click', () => flyExit());
+$('flyRoute').addEventListener('click', () => flySetMode('route'));
+$('flyOrbit').addEventListener('click', () => flySetMode('orbit'));
+$('flySpeed').addEventListener('click', () => {
+  if (!state.fly) return;
+  const sp = [1, 2, 4], n = sp[(sp.indexOf(state.fly.speed) + 1) % sp.length];
+  state.fly.speed = n; $('flySpeed').textContent = n + '×';
+});
+
 // ---------- carga ----------
 let kart, world, kartModel, staticObjs = [], kartTex;
 async function boot() {
@@ -228,6 +307,7 @@ async function boot() {
   drawMapBase();
   $('go').disabled = false; $('go').textContent = IS_TOUCH ? 'Toca para correr' : 'Pulsa para correr (Enter)';
   $('go').onclick = start;
+  $('flyGo').disabled = false;
   requestAnimationFrame(loop);
   window.sim = { kart, track, state, renderer };
   const qs = new URLSearchParams(location.search);
@@ -435,7 +515,9 @@ function loop() {
   let dt = Math.min(0.1, now - last); last = now;
   if (state.msgUntil && now > state.msgUntil) { $('msg').style.opacity = 0; state.msgUntil = 0; }
 
-  if (state.running && !state.paused) {
+  if (state.fly) {
+    flyUpdate(dt);
+  } else if (state.running && !state.paused) {
     let input = readInput();
     acc += dt;
     let prevImpact = kart.impact;
@@ -445,12 +527,13 @@ function loop() {
     updateLaps(state.time);
     audio.update(kart.rpm, input.throttle, kart.slip, kart.speed, kart.surface);
     if (Math.hypot(kart.x, kart.z) > 330) resetToTrack();
-  } else if (!state.running) {
+  }
+  if (!state.running && !state.fly) {
     // vista de presentación: órbita sobre el circuito
     const a = now * 0.05;
     cam.pos = [Math.cos(a) * 140, 70, Math.sin(a) * 140]; cam.look = [0, 0, 0]; cam.fov = 55;
   }
-  if (state.running) updateCamera(dt);
+  if (state.running && !state.fly) updateCamera(dt);
   if (state.topView) { cam.pos = [3, 1400, -1.5]; cam.look = [3, 0, -1.5]; cam.fov = 8.2; cam.up = [0, 0, -1]; }
 
   // HUD
@@ -495,8 +578,10 @@ function loop() {
   const viewProj = mat4.multiply(proj, view);
   const invViewProj = mat4.invert(viewProj);
   // sombra ortográfica centrada en el kart, con ajuste a texel
-  const focus = state.running ? [kart.x, 0, kart.z] : [0, 0, 0];
-  const ext = state.running ? 40 : 110;
+  const flyRoute = state.fly && state.fly.mode === 'route';
+  const focus = flyRoute ? [cam.look[0] * 0.6 + cam.pos[0] * 0.4, 0, cam.look[2] * 0.6 + cam.pos[2] * 0.4]
+    : state.fly ? [flyPath.cx, 0, flyPath.cz] : state.running ? [kart.x, 0, kart.z] : [0, 0, 0];
+  const ext = flyRoute ? 60 : state.fly ? 110 : state.running ? 40 : 110;
   const fc = mat4.transformPoint(lightView, ...focus);
   const texel = (ext * 2) / SHADOW_SIZE;
   const cx = Math.round(fc[0] / texel) * texel, cy = Math.round(fc[1] / texel) * texel;

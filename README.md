@@ -15,6 +15,7 @@ Funciona en cualquier navegador actual: usa WebGPU si está disponible (Chrome/E
 | A D / ← → | arrastrar en la mitad izquierda | Dirección |
 | C | 🎥 | Cámara (persecución · casco · TV · dron) |
 | R | ↺ | Volver a la pista |
+| V · clic en el minimapa | 🗺 | Sobrevolar el circuito (recorrido o panorámica) |
 | P / Esc | ❚❚ | Pausa |
 | O | — | Piloto automático |
 

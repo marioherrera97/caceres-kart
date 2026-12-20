@@ -62,7 +62,16 @@
   body.touch #msg { font-size: 22px; top: 26%; }
   .touchOnly { display: none; } body.touch .touchOnly { display: table-row-group; } body.touch .keysOnly { display: none; }
   #rotate { display: none; }
-  @media (orientation: portrait) { body.touch.running #rotate { display: grid; position: fixed; inset: 0; z-index: 20; place-items: center; background: rgba(6,8,12,.9); font-size: 20px; text-align: center; padding: 30px; } }
+  /* sobrevuelo del circuito */
+  #mapwrap { pointer-events: auto; cursor: pointer; }
+  #mapwrap::after { content: '🗺 Sobrevolar'; position: absolute; right: 12px; top: 10px; font-size: 12px; font-weight: 700; color: #fff; background: rgba(0,0,0,.55); padding: 3px 7px; border-radius: 6px; }
+  #fly { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 50%; transform: translateX(-50%); z-index: 12; display: flex; gap: 8px; align-items: center; background: var(--panel); backdrop-filter: blur(6px); border-radius: 12px; padding: 8px 10px; white-space: nowrap; }
+  #fly .t { font-weight: 700; padding: 0 6px; font-size: 14px; }
+  #fly button { border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.1); color: #fff; font: 700 14px system-ui, sans-serif; border-radius: 9px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; }
+  #fly button.on { background: var(--acc); color: #111; }
+  body.flying .panel, body.flying #touch, body.flying #overlay, body.flying #msg { display: none !important; }
+  #overlay button#flyGo { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.2); margin-top: 10px; }
+  @media (orientation: portrait) { body.touch.running:not(.flying) #rotate { display: grid; position: fixed; inset: 0; z-index: 20; place-items: center; background: rgba(6,8,12,.9); font-size: 20px; text-align: center; padding: 30px; } }
 </style>
 </head>
 <body>
@@ -87,7 +96,11 @@
   <div id="steerZone" class="zone"><div id="steerBase"><div id="steerKnob"></div></div></div>
   <button id="tBrake">FRENO</button>
   <button id="tGas">ACELERAR</button>
-  <div id="tTools"><button data-a="cam" aria-label="Cámara">🎥</button><button data-a="reset" aria-label="Volver a la pista">↺</button><button data-a="pause" aria-label="Pausa">❚❚</button><button data-a="fs" aria-label="Pantalla completa">⛶</button></div>
+  <div id="tTools"><button data-a="cam" aria-label="Cámara">🎥</button><button data-a="reset" aria-label="Volver a la pista">↺</button><button data-a="fly" aria-label="Sobrevolar el circuito">🗺</button><button data-a="pause" aria-label="Pausa">❚❚</button><button data-a="fs" aria-label="Pantalla completa">⛶</button></div>
+</div>
+<div id="fly" class="hidden">
+  <span class="t">🗺 Sobrevuelo</span>
+  <button id="flyRoute" class="on">Recorrido</button><button id="flyOrbit">Panorámica</button><button id="flySpeed">1×</button><button id="flyExit">✕ Salir</button>
 </div>
 <div id="rotate">Gira el móvil en horizontal ↻</div>
 
@@ -99,7 +112,7 @@
       <tbody class="touchOnly">
       <tr><td>Mitad izquierda</td><td>Arrastra a los lados para girar</td></tr>
       <tr><td>Verde · Rojo</td><td>Acelerar · frenar</td></tr>
-      <tr><td>🎥 ↺ ❚❚ ⛶</td><td>Cámara · volver a pista · pausa · pantalla completa</td></tr>
+      <tr><td>🎥 ↺ 🗺 ❚❚ ⛶</td><td>Cámara · volver a pista · sobrevolar · pausa · pantalla completa</td></tr>
       <tr><td>Consejo</td><td>Pon el móvil en horizontal</td></tr>
       </tbody>
       <tbody class="keysOnly">
@@ -110,12 +123,14 @@
       <tr><td>C</td><td>Cámara (persecución · casco · TV · dron)</td></tr>
       <tr><td>R</td><td>Volver a la pista</td></tr>
       <tr><td>G · M · P</td><td>Fantasma · sonido · pausa</td></tr>
+      <tr><td>V · clic en el mapa</td><td>Sobrevolar el circuito</td></tr>
       <tr><td>O · T</td><td>Piloto automático · ayudas de conducción</td></tr>
       <tr><td>Mando</td><td>Stick izq. · RT acelera · LT frena · Y cámara</td></tr>
       </tbody>
     </table>
     <div id="err"></div>
     <button id="go" disabled>Cargando…</button>
+    <button id="flyGo" disabled>🗺 Sobrevolar el circuito</button>
   </div>
 </div>
 
