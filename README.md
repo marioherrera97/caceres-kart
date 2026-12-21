@@ -21,9 +21,13 @@ Funciona en cualquier navegador actual: usa WebGPU si está disponible (Chrome/E
 
 También funciona con mando (stick izquierdo, RT acelera, LT frena, Y cámara). El mejor tiempo y el fantasma se guardan en tu navegador.
 
-## Relieve
+## Relieve del circuito
 
-La pista tiene sus desniveles reales (unos 6 m entre la meta, que es el punto más bajo, y la parte alta junto a la carretera). Salen del **MDT05 del IGN** (malla de 5 m obtenida de la clase suelo del vuelo PNOA-LiDAR), descargado por WCS y suavizado para quitar el escalonado de 1 m que trae el servicio. `tools/build_terrain.py` georreferencia el trazado con el de OpenStreetMap, descarga el MDT y genera `src/terrainData.js`. Las pendientes afectan a la física (la gravedad empuja cuesta abajo y hacia el lado bajo del peralte), a la orientación del kart y a todo el escenario.
+Obra derivada de [LiDAR-PNOA-cob3 2022-2025](https://centrodedescargas.cnig.es/CentroDescargas/detalleArchivo?sec=11991457), ortofoto PNOA y MDT05 IGN, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) [scne.es](https://www.scne.es/). La tesela de Extremadura de 2023 cubre toda la pista. Se filtran los retornos de suelo, se descartan valores atípicos locales y se suaviza una rejilla de 1 m. El MDT05 completa el entorno exterior. Se conserva la longitud del simulador y se ajustan las coordenadas de muestreo a la ortofoto.
 
-Datos de elevación: © Instituto Geográfico Nacional (IGN), CC BY 4.0. Trazado de referencia: © colaboradores de OpenStreetMap, ODbL.
+El eje va de 430,01 a 436,28 m de altitud, con 6,28 m de desnivel calculado antes de redondear. El 95 % de los 39.847 puntos de suelo seleccionados dentro del trazado queda a menos de 4,1 cm de la superficie interpolada. Es una medida de ajuste a la propia nube, no una certificación topográfica.
 
+
+## Vista de casco
+
+Pulsa C para cambiar de vista. Casco ofrece un campo más amplio y Volante acerca los instrumentos. El volante y los guantes giran juntos. La pantalla muestra velocidad, revoluciones y vuelta. El conjunto para primer plano se carga aparte y mantiene la cámara sencilla como respaldo. Para arrancar directamente en esta vista con el piloto automático, añade `?demo&cam=4` a la dirección.

@@ -120,6 +120,12 @@ export class RendererGL {
     return t;
   }
 
+  updateTexture(texture, source) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  }
+
   async loadTexture(url, opts = {}) {
     const r = await fetch(url);
     if (!r.ok) return null;

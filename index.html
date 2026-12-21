@@ -24,6 +24,11 @@
   #rpm > div { height: 100%; width: 0; background: linear-gradient(90deg, #4ee08a, #ffcf2e 70%, #ff5a4e); }
   #mapwrap { left: 14px; bottom: 14px; padding: 8px; }
   #map { display: block; width: 230px; height: 190px; }
+  body.cockpit #mapwrap { bottom: auto; left: auto; right: 14px; top: 60px; padding: 5px; }
+  body.cockpit #map { width: min(16vw, 168px); height: auto; }
+  @media (min-width: 1000px) and (min-height: 600px) {
+    body.cockpit:not(.touch) #speed { display: none; }
+  }
   #msg { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 30px; font-weight: 800; text-shadow: 0 2px 12px rgba(0,0,0,.6); pointer-events: none; opacity: 0; transition: opacity .3s; text-align: center; }
   #cam { top: 14px; right: 14px; color: var(--dim); font-size: 13px; }
   #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(10,14,22,.55), rgba(6,8,12,.92)); z-index: 10; }
@@ -139,7 +144,7 @@
 // podía usar el index.html nuevo con el main.js viejo (botones nuevos sin funcionar). Cada carga pide
 // los módulos con ?v=… (mapa de importación); sin soporte de import maps, al menos main.js va fresco.
 (() => {
-  const v = Date.now().toString(36), files = ["audio", "geometry", "gltf", "main", "math", "physics", "renderer", "renderer_gl", "shaders", "shaders_gl", "terrain", "terrainData", "track", "trackData", "world"], imports = {};
+  const v = Date.now().toString(36), files = ["audio", "geometry", "gltf", "main", "math", "physics", "renderer", "renderer_gl", "shaders", "shaders_gl", "terrain", "cockpit", "elevation", "elevationData", "track", "trackData", "world"], imports = {};
   for (const f of files) imports[`./src/${f}.js`] = `./src/${f}.js?v=${v}`;
   const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
   const main = document.createElement('script'); main.type = 'module'; main.src = `./src/main.js?v=${v}`;

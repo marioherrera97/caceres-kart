@@ -1,3 +1,4 @@
+import { loadCockpit } from './cockpit.js';
 // Cáceres Kart — simulador WebGPU
 import { Renderer, MOBILE, SHADOW_SIZE } from './renderer.js';
 import { mat4, clamp, lerp } from './math.js';
@@ -254,6 +255,7 @@ $('flySpeed')?.addEventListener('click', () => {
 });
 
 // ---------- carga ----------
+let cockpit;
 let kart, world, kartModel, staticObjs = [], kartTex, glbNodes = {}, armRig = null;
 async function boot() {
   // WebGPU si existe; si no (iPhone con iOS < 26, navegadores antiguos), WebGL2. ?gl fuerza WebGL2.
@@ -302,8 +304,13 @@ async function boot() {
     staticObjs.push({ mesh, model: mat4.identity(), mode: bt.mode, rough: bt.rough, metal: bt.metal || 0, shadow: bt.shadow !== false, tex, pbr });
   }
 
+  const qs = new URLSearchParams(location.search);
   try {
     const glb = await loadGLB('./assets/kart.glb');
+    // Keep the original camera available while the close-up asset streams.
+    const ready = loadCockpit(renderer).then(model => { cockpit = model; })
+      .catch(e => console.warn('Cockpit', e));
+    if (['1', '4'].includes(qs.get('cam'))) await ready;
     glbNodes = glb.nodes;
     kartModel = {};
     for (const [name, node] of Object.entries(glb.nodes)) {
@@ -331,11 +338,10 @@ async function boot() {
   if ($('flyGo')) $('flyGo').disabled = false;
   requestAnimationFrame(loop);
   window.sim = { kart, track, state, renderer, cam };
-  const qs = new URLSearchParams(location.search);
   if (qs.has('top')) state.topView = true;
   if (qs.get('ortho')) state.ortho = qs.get('ortho').split(',').map(Number); // x0,x1,z0,z1 (m)
   if (qs.has('shot')) { const st = document.createElement('style'); st.textContent = '.panel,#msg{display:none!important}'; document.head.appendChild(st); }
-  if (qs.has('demo')) { state.autopilot = true; start(); if (qs.get('cam')) state.cam = +qs.get('cam'); }
+  if (qs.has('demo')) { state.autopilot = true; start(); if (qs.get('cam')) { state.cam = +qs.get('cam'); $('camName').textContent = CAMS[state.cam] || ''; } }
 }
 
 function start() {
@@ -443,7 +449,12 @@ for (let i = 0; i < track.N; i += 60) {
   const p = track.edge(i, side, 14);
   if (track.minDistance(p[0], p[1]) > 6) tvSpots.push([p[0], 7 + heightAt(p[0], p[1]), p[1]]);
 }
+function inCockpit() {
+  return !!cockpit && state.running && (state.cam === 1 || state.cam === 4) &&
+    !state.fly && !state.topView && !state.ortho;
+}
 function updateCamera(dt) {
+  document.body.classList.toggle('cockpit', inCockpit());
   const sh = Math.sin(kart.heading), ch = Math.cos(kart.heading);
   const ky = heightAt(kart.x, kart.z);
   const kp = [kart.x, ky, kart.z];
@@ -460,6 +471,15 @@ function updateCamera(dt) {
     for (let i = 0; i < 3; i++) cam.pos[i] = lerp(cam.pos[i], want[i], 1 - Math.exp(-dt * 14));
     cam.look = [kp[0] + sh * 2.0, heightAt(kp[0] + sh * 2.0, kp[2] + ch * 2.0) + 0.6, kp[2] + ch * 2.0];
     cam.fov = 64 + kart.speed * 0.25;
+  } else if (inCockpit()) {
+    const M = kartMatrix(kart, 0);
+    // Small, damped head displacement from braking and lateral load.
+    const damping = 1 - Math.exp(-dt * 7);
+    cam.sway = lerp(cam.sway || 0, clamp(-kart.ay * .001, -.017, .017), damping);
+    cam.surge = lerp(cam.surge || 0, clamp(-kart.ax * .0011, -.009, .014), damping);
+    cam.pos = mat4.transformPoint(M, cam.sway, state.cam === 1 ? .808 : .785, -.103 + cam.surge);
+    cam.look = mat4.transformPoint(M, 0, -.14, 5.9);
+    cam.fov = Math.max(state.cam === 1 ? 72 : 66, 2 * Math.atan(.56 / renderer.aspect) * 180 / Math.PI);
   } else if (state.cam === 1) {
     const M = kartMatrix(kart, 0);
     cam.pos = mat4.transformPoint(M, 0, 0.86, 0.16);
@@ -492,7 +512,7 @@ function updateCamera(dt) {
   // vibración en césped / piano / golpes
   const shake = (kart.surface === 'grass' ? 0.035 : 0) * Math.min(1, kart.speed / 10) + (kart.onCurb ? 0.015 : 0) + kart.impact * 0.12;
   if (shake > 0 && state.cam !== 2) {
-    const sk = state.cam === 4 ? 0.35 : 1;
+    const sk = inCockpit() || state.cam === 4 ? 0.35 : 1;
     cam.pos = cam.pos.map((v, i) => v + (Math.random() - 0.5) * shake * sk * (i === 1 ? 1 : 0.4));
   }
 }
@@ -517,11 +537,12 @@ function kartMatrix(k, visual = 1, out = new Float32Array(16)) {
 
 function kartObjects(k, list, alpha = 1, tint = [1, 1, 1], hideHead = false) {
   if (!kartModel) return;
-  const M = kartMatrix(k, alpha === 1 ? 1 : 0);
+  const inside = k === kart && inCockpit();
+  const M = kartMatrix(k, alpha === 1 && !inside ? 1 : 0);
   const push = (name, local) => {
     const n = kartModel[name]; if (!n) return;
     const model = mat4.multiply(M, local);
-    list.push({ mesh: n.mesh, model, mode: 1, tex: kartTex, rough: 0.45, metal: 0.1, alpha, tint, shadow: alpha === 1 });
+    list.push({ mesh: n.mesh, model, mode: 1, tex: kartTex, rough: inside ? .69 : .45, metal: inside ? .025 : .1, alpha, tint, shadow: alpha === 1 });
   };
   push('kart_body', mat4.identity());
   const steerA = k.steer || 0;
@@ -532,6 +553,10 @@ function kartObjects(k, list, alpha = 1, tint = [1, 1, 1], hideHead = false) {
     if (front) L = mat4.multiply(L, mat4.rotationY(steerA));
     L = mat4.multiply(L, mat4.rotationX(front ? (k.wheelSpinF || 0) : (k.wheelSpinR || 0)));
     push(name, L);
+  }
+  if (inside) {
+    cockpit(list, M, k, state.lap, state.time);
+    return;
   }
   const sw = kartModel.steering_wheel;
   if (!sw) return;

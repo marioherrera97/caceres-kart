@@ -180,7 +180,7 @@ fn fs(i: VSOut) -> @location(0) vec4f {
     if (m > O.params.w) { discard; }
   }
 
-  if (mode == 1) {
+  if (mode == 1 || mode == 8 || mode == 9) {
     base = textureSampleGrad(tBase, linSampler, i.uv, dUx, dUy).rgb * O.tint.rgb;
   } else if (mode == 2) { // ------------------- asfalto del circuito
     let W = i.col.x * 10.0; let uLine = i.col.y; let rubAmt = i.col.z;
@@ -284,6 +284,12 @@ fn fs(i: VSOut) -> @location(0) vec4f {
   if (mode == 6 && dot(nrm, L) < 0.0) { nrm = -nrm; }
   let sh = shadowAt(i.wpos, normalize(i.nrm));
   var c = ggx(base, clamp(rough, 0.04, 1.0), metal, ao, nrm, V, L, sh);
+  // Soft grazing reflection from the fibres of suede and woven gloves.
+  if (mode == 9) {
+    let edge = pow(clamp(1.0 - dot(nrm, V), 0.0, 1.0), 3.0);
+    c += (vec3f(0.048, 0.052, 0.062) + base * 0.14) * edge * (0.32 + 0.68 * sh);
+  }
+  if (mode == 8) { c = base * 0.87 + c * 0.13; }
   c = applyFog(c, i.wpos);
   return vec4f(tonemap(c), 1.0);
 }

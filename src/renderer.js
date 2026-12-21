@@ -165,6 +165,10 @@ export class Renderer {
     return tex;
   }
 
+  updateTexture(texture, source) {
+    this.device.queue.copyExternalImageToTexture({ source }, { texture }, [source.width, source.height]);
+  }
+
   async loadTexture(url, opts = {}) {
     const r = await fetch(url);
     if (!r.ok) return null;

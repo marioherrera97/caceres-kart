@@ -1,7 +1,7 @@
+import { drape } from './elevation.js';
 // Construcción procedural del entorno a partir del trazado real
 import { Builder } from './geometry.js';
 import { rng, srgb, smoothstep } from './math.js';
-import { heightAt, slopeAt } from './terrain.js';
 
 const MODE = { COLOR: 0, TEX: 1, ASPHALT: 2, GRASS: 3, DIRT: 4, ROAD: 5, FLAG: 6, CURB: 7 };
 
@@ -27,10 +27,11 @@ export function buildWorld(track, makeBannerCanvas) {
 
   // ---------- suelo ----------
   const grassC = srgb(84, 122, 52), fieldC = srgb(150, 146, 84), dryC = srgb(168, 150, 98);
-  const half = 360, step = 3, n = Math.floor((half * 2) / step) + 1;
+  const half = 360, n = 321;
+  const axis = i => Math.abs(i - 160) <= 120 ? i - 160 : Math.sign(i - 160) * (120 + (Math.abs(i - 160) - 120) * 6);
   const base0 = gGround.count;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = -half + i * step, z = -half + j * step;
+    const x = axis(i), z = axis(j);
     const d = track.minDistance(x, z);
     const t = smoothstep(12, 26, d);
     const f = 0.5 + 0.5 * Math.sin(x * 0.013 + Math.cos(z * 0.011) * 2.0);
@@ -79,7 +80,22 @@ export function buildWorld(track, makeBannerCanvas) {
     rubber[i] = Math.min(1, 0.35 + Math.abs(k1[i]) * 0.9);
   }
   const lineS = gauss(lineU, 3), rubS = gauss(rubber, 6);
-  gAsphalt.ribbon(L, R, 0.03, 0.03, (k) => [track.W[k % N] / 10, lineS[k % N], rubS[k % N]]);
+  // Sample across the road too, keeping the original rubber UVs.
+  const strips = 8;
+  let distance = 0;
+  for (let k = 0; k <= N; k++) {
+    const i = k % N, a = gAsphalt.count;
+    if (k) distance += Math.hypot(track.P[i][0] - track.P[k-1][0], track.P[i][1] - track.P[k-1][1]);
+    const color = [track.W[i] / 10, lineS[i], rubS[i]];
+    for (let j = 0; j <= strips; j++) {
+      const u = j / strips;
+      gAsphalt.vert(L[k][0] * (1-u) + R[k][0] * u, 0.03, L[k][1] * (1-u) + R[k][1] * u, 0, 1, 0, u, distance, color);
+      if (k && j) {
+        const b = a + j;
+        gAsphalt.quad(b - strips - 2, b - 1, b, b - strips - 1);
+      }
+    }
+  }
   // arcén de tierra compactada a ambos lados (fino)
   for (const side of [+1, -1]) {
     const A = [], B = [];
@@ -190,7 +206,7 @@ export function buildWorld(track, makeBannerCanvas) {
     let dx = p1[0] - p0[0], dz = p1[1] - p0[1]; const l = Math.hypot(dx, dz); dx /= l; dz /= l;
     const nx = dz, nz = -dx;
     const a = [p0[0] - dx * extend, p0[1] - dz * extend], total = l + extend * 2;
-    const cnt = Math.max(1, Math.ceil(total / stepLen));
+    const cnt = Math.max(1, Math.ceil(total / Math.min(1.5, stepLen)));
     let Ls = [], Rs = [];
     const flush = () => { if (Ls.length > 1) b.ribbon(Ls, Rs, y, y, color); Ls = []; Rs = []; };
     for (let k = 0; k <= cnt; k++) {
@@ -389,20 +405,7 @@ export function buildWorld(track, makeBannerCanvas) {
     }
   }
 
-  // ---------- relieve real ----------
-  // todo se construye sobre el plano y = 0 y aquí se «posa» sobre el terreno: y += H(x, z).
-  // Las normales se transforman con la inversa traspuesta de esa cizalla: n' = (nx − Hx·ny, ny, nz − Hz·ny).
-  for (const { b } of batches) {
-    const v = b.v;
-    for (let k = 0; k < v.length; k += 11) {
-      const x = v[k], z = v[k + 2];
-      v[k + 1] += heightAt(x, z);
-      const [hx, hz] = slopeAt(x, z);
-      const nx = v[k + 3] - hx * v[k + 4], ny = v[k + 4], nz = v[k + 5] - hz * v[k + 4];
-      const l = Math.hypot(nx, ny, nz) || 1;
-      v[k + 3] = nx / l; v[k + 4] = ny / l; v[k + 5] = nz / l;
-    }
-  }
+  for (const { b } of batches) drape(b);
   return { batches, colliders, boxes, MODE };
 }
 
