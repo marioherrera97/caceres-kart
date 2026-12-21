@@ -8,17 +8,17 @@ export const KART = {
   a: 0.60,            // CdG -> eje delantero (m)
   b: 0.44,            // CdG -> eje trasero (m)
   h: 0.26,            // altura del CdG
-  Cf: 11000, Cr: 18000,// rigidez a deriva (N/rad); eje trasero rígido = subviraje estable
+  Cf: 13500, Cr: 18000,// rigidez a deriva (N/rad); eje trasero rígido = subviraje estable
   peakCf: 1.3, peakCr: 1.08, // forma de la curva de neumático (delante cae algo tras el pico, detrás casi plana)
-  frontGrip: 0.86,    // ruedas delanteras más estrechas (4,5" vs 7,1"): subviraje estable al límite
-  power: 6800,        // W
-  maxDrive: 760,      // N fuerza máx a baja velocidad (embrague centrífugo)
+  frontGrip: 0.98,    // ruedas delanteras más estrechas (4,5" vs 7,1"): un punto de subviraje al límite
+  power: 9600,        // W (≈13 CV)
+  maxDrive: 980,      // N fuerza máx a baja velocidad (embrague centrífugo)
   CdA: 0.62, rho: 1.2,
   wheelR: 0.14,
   gear: 5.4,          // relación piñón/corona
   maxSteer: 0.42,     // rad (ruedas)
-  track: { mu: 1.50, roll: 0.018 },   // slicks de alquiler en asfalto seco
-  curb: { mu: 1.30, roll: 0.03 },
+  track: { mu: 1.60, roll: 0.018 },   // slicks de alquiler en asfalto seco
+  curb: { mu: 1.38, roll: 0.03 },
   grass: { mu: 0.60, roll: 0.16 },
   dirt: { mu: 0.80, roll: 0.08 },
 };
@@ -92,7 +92,7 @@ export class Kart {
       const arNow = Math.atan2(this.vy - K.b * this.r, this.vx);
       const ex = Math.max(0, Math.abs(arNow) - 0.07);
       target += Math.sign(arNow) * ex * 0.8;                          // contravolante suave
-      thr *= clamp(1 - Math.max(0, Math.abs(arNow) - 0.1) * 5, 0.2, 1); // control de tracción
+      thr *= clamp(1 - Math.max(0, Math.abs(arNow) - 0.13) * 3, 0.45, 1); // control de tracción (suave: deja salir acelerando)
       const flow = Math.atan2(this.vy + K.a * this.r, this.vx);
       target = clamp(target, flow - 0.2, flow + 0.2);                  // no "arar" con el morro
     }
@@ -129,7 +129,7 @@ export class Kart {
     const af = Math.atan2(vy + K.a * r, Math.abs(vxe)) - d * Math.sign(vxe);
     const ar = Math.atan2(vy - K.b * r, Math.abs(vxe));
     // elipse de fricción blanda: la tracción/frenada resta agarre lateral, sin anularlo del todo
-    const Ff = muF * Fzf, Fr = muR * Fzr * Math.sqrt(Math.max(0.25, 1 - 0.55 * (Fx / maxFxR) ** 2));
+    const Ff = muF * Fzf, Fr = muR * Fzr * Math.sqrt(Math.max(0.35, 1 - 0.4 * (Fx / maxFxR) ** 2));
     let Fyf = -tire(af, K.Cf, Ff, K.peakCf), Fyr = -tire(ar, K.Cr, Fr, K.peakCr);
     if (vx < 0) { Fyf = -Fyf; }
     if (input.handbrake) Fyr *= 0.45;
@@ -147,7 +147,7 @@ export class Kart {
     const FX = Fx - Fyf * Math.sin(d) - drag * vx - rollX;
     const FY = Fyf * Math.cos(d) + Fyr - drag * vy - (Math.abs(vx) < 1 ? vy * 300 : 0);
     // eje trasero rígido: la rueda interior arrastra y amortigua la guiñada
-    const MZ = K.a * Fyf * Math.cos(d) - K.b * Fyr - (Math.abs(vx) < 1 ? r * 80 : r * (4 + 2.2 * Math.abs(vx)));
+    const MZ = K.a * Fyf * Math.cos(d) - K.b * Fyr - (Math.abs(vx) < 1 ? r * 80 : r * (3 + 1.3 * Math.abs(vx)));
 
     this.ax = FX / K.mass; this.ay = FY / K.mass;
     this.vx += (this.ax + r * vy) * dt;
