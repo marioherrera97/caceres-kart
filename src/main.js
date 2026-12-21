@@ -25,7 +25,7 @@ const state = {
   checkpoints: 0, rec: [], ghost: null, ghostBestTime: null,
   time: 0, msgUntil: 0,
 };
-const CAMS = ['Persecución', 'Casco', 'TV', 'Dron'];
+const CAMS = ['Persecución', 'Casco', 'TV', 'Dron', 'Volante'];
 
 function showMsg(text, secs = 2.2, color = '#fff') {
   const m = $('msg'); m.textContent = text; m.style.color = color; m.style.opacity = 1;
@@ -235,7 +235,7 @@ $('flySpeed')?.addEventListener('click', () => {
 });
 
 // ---------- carga ----------
-let kart, world, kartModel, staticObjs = [], kartTex;
+let kart, world, kartModel, staticObjs = [], kartTex, glbNodes = {}, armRig = null;
 async function boot() {
   // WebGPU si existe; si no (iPhone con iOS < 26, navegadores antiguos), WebGL2. ?gl fuerza WebGL2.
   try {
@@ -285,6 +285,7 @@ async function boot() {
 
   try {
     const glb = await loadGLB('./assets/kart.glb');
+    glbNodes = glb.nodes;
     kartModel = {};
     for (const [name, node] of Object.entries(glb.nodes)) {
       if (!node.mesh) continue;
@@ -298,6 +299,7 @@ async function boot() {
     $('err').textContent = 'No se pudo cargar assets/kart.glb: ' + e.message;
   }
 
+  armRig = buildArmRig(glbNodes);
   kart = new Kart(track, world.colliders, world.boxes);
   try {
     // v2: la meta se movió a la recta del camino de Medellín; los tiempos y fantasmas anteriores no valen
@@ -309,7 +311,7 @@ async function boot() {
   $('go').onclick = start;
   if ($('flyGo')) $('flyGo').disabled = false;
   requestAnimationFrame(loop);
-  window.sim = { kart, track, state, renderer };
+  window.sim = { kart, track, state, renderer, cam };
   const qs = new URLSearchParams(location.search);
   if (qs.has('top')) state.topView = true;
   if (qs.get('ortho')) state.ortho = qs.get('ortho').split(',').map(Number); // x0,x1,z0,z1 (m)
@@ -450,10 +452,16 @@ function updateCamera(dt) {
     for (let i = 0; i < 3; i++) cam.look[i] = lerp(cam.look[i], [kp[0], 0.5, kp[2]][i], k * 2);
     const d = Math.sqrt(bd);
     cam.fov = clamp(2 * Math.atan(5 / Math.max(d, 1)) * 180 / Math.PI, 12, 70);
-  } else if (state.cam === 4) { // foto de detalle del asfalto (sólo por URL)
+  } else if (state.cam === 9) { // foto de detalle del asfalto (sólo por URL: ?cam=9)
     cam.pos = [kp[0] + ch * 2.2, 1.1, kp[2] - sh * 2.2];
     cam.look = [kp[0] + ch * 2.2 + sh * 2.5, 0, kp[2] - sh * 2.2 + ch * 2.5];
     cam.fov = 60;
+  } else if (state.cam === 4) {
+    // vista desde los ojos del piloto: se ven el volante y los guantes girando
+    const M = kartMatrix(kart, 0);
+    cam.pos = mat4.transformPoint(M, 0, 0.86, -0.06);
+    cam.look = mat4.transformPoint(M, 0, 0.22, 3.0);
+    cam.fov = 72;
   } else {
     const want = [kp[0] - sh * 18, 26, kp[2] - ch * 18];
     for (let i = 0; i < 3; i++) cam.pos[i] = lerp(cam.pos[i], want[i], 1 - Math.exp(-dt * 3));
@@ -463,7 +471,8 @@ function updateCamera(dt) {
   // vibración en césped / piano / golpes
   const shake = (kart.surface === 'grass' ? 0.035 : 0) * Math.min(1, kart.speed / 10) + (kart.onCurb ? 0.015 : 0) + kart.impact * 0.12;
   if (shake > 0 && state.cam !== 2) {
-    cam.pos = cam.pos.map((v, i) => v + (Math.random() - 0.5) * shake * (i === 1 ? 1 : 0.4));
+    const sk = state.cam === 4 ? 0.35 : 1;
+    cam.pos = cam.pos.map((v, i) => v + (Math.random() - 0.5) * shake * sk * (i === 1 ? 1 : 0.4));
   }
 }
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
@@ -480,7 +489,7 @@ function kartMatrix(k, visual = 1, out = new Float32Array(16)) {
   return out;
 }
 
-function kartObjects(k, list, alpha = 1, tint = [1, 1, 1]) {
+function kartObjects(k, list, alpha = 1, tint = [1, 1, 1], hideHead = false) {
   if (!kartModel) return;
   const M = kartMatrix(k, alpha === 1 ? 1 : 0);
   const push = (name, local) => {
@@ -499,7 +508,73 @@ function kartObjects(k, list, alpha = 1, tint = [1, 1, 1]) {
     push(name, L);
   }
   const sw = kartModel.steering_wheel;
-  if (sw) push('steering_wheel', mat4.multiply(mat4.translation(...sw.t), mat4.axisAngle(0, 0.510077, -0.860129, steerA * 2.2)));
+  if (!sw) return;
+  // volante y guantes giran juntos alrededor de la columna; los brazos los siguen con IK
+  const Msw = mat4.multiply(mat4.translation(...sw.t), mat4.axisAngle(...WHEEL_AXIS, steerA * 2.2));
+  push('steering_wheel', Msw);
+  push('hands', Msw);
+  if (!hideHead) push('driver_head', mat4.identity());
+  if (armRig) for (const side of armRig) {
+    const w = mat4.transformPoint(Msw, side.W0[0] - sw.t[0], side.W0[1] - sw.t[1], side.W0[2] - sw.t[2]);
+    const { E, Ru, Rf } = solveArm(side, w);
+    push(side.upper, rigidMatrix(Ru, side.S));
+    push(side.fore, rigidMatrix(Rf, E));
+  }
+}
+
+// ---------- brazos del piloto: IK de dos huesos (hombro fijo, muñeca pegada al volante) ----------
+// Hombro, codo y muñeca salen del modelo de Blender: el origen de arm_upper_* es el hombro,
+// el de arm_fore_* el codo y wrist_* la muñeca en reposo. El codo se resuelve en el plano que
+// marca su posición de reposo, así el brazo se dobla igual que en el modelo.
+const WHEEL_AXIS = [0, 0.510077, -0.860129];
+const v3 = {
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  len: (a) => Math.hypot(a[0], a[1], a[2]),
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+};
+const perp = (p, a) => v3.norm(v3.sub(p, v3.mul(a, v3.dot(p, a))));
+const frame = (a, p) => { const b = perp(p, a); return [a, b, v3.cross(a, b)]; }; // columnas
+// R = F1 · F0ᵀ (las dos bases ortonormales, por columnas)
+function rotBetween(F1, F0) {
+  const R = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) R[r][c] = F1[0][r] * F0[0][c] + F1[1][r] * F0[1][c] + F1[2][r] * F0[2][c];
+  return R;
+}
+function rigidMatrix(R, T) {
+  const m = mat4.identity();
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) m[c * 4 + r] = R[r][c];
+  m[12] = T[0]; m[13] = T[1]; m[14] = T[2];
+  return m;
+}
+function buildArmRig(nodes) {
+  const out = [];
+  for (const X of ['L', 'R']) {
+    const up = nodes['arm_upper_' + X], fo = nodes['arm_fore_' + X], wr = nodes['wrist_' + X];
+    if (!up || !fo || !wr || !kartModel['arm_upper_' + X]) return null;
+    const S = up.translation, E0 = fo.translation, W0 = wr.translation;
+    const l1 = v3.len(v3.sub(E0, S)), l2 = v3.len(v3.sub(W0, E0));
+    const pole = perp(v3.sub(E0, S), v3.norm(v3.sub(W0, S)));
+    out.push({ upper: 'arm_upper_' + X, fore: 'arm_fore_' + X, S, E0, W0, l1, l2, pole,
+      F0u: frame(v3.norm(v3.sub(E0, S)), pole), F0f: frame(v3.norm(v3.sub(W0, E0)), pole) });
+  }
+  return out;
+}
+function solveArm(A, W) {
+  const sw = v3.sub(W, A.S), u = v3.norm(sw);
+  const d = Math.min(v3.len(sw), (A.l1 + A.l2) * 0.999);
+  const pp = perp(A.pole, u);
+  const a = (A.l1 * A.l1 - A.l2 * A.l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, A.l1 * A.l1 - a * a));
+  const E = v3.add(A.S, v3.add(v3.mul(u, a), v3.mul(pp, h)));
+  const Wr = v3.add(A.S, v3.mul(u, d)); // muñeca (alcanzable)
+  return {
+    E,
+    Ru: rotBetween(frame(v3.norm(v3.sub(E, A.S)), A.pole), A.F0u),
+    Rf: rotBetween(frame(v3.norm(v3.sub(Wr, E)), A.pole), A.F0f),
+  };
 }
 
 // ---------- bucle ----------
@@ -558,7 +633,7 @@ function loop() {
   const objs = staticObjs.slice();
   let gpose = null;
   if (kart) {
-    kartObjects(kart, objs);
+    kartObjects(kart, objs, 1, [1, 1, 1], state.cam === 4 && state.running && !state.fly); // en «Volante» la cámara va dentro del casco
     if (state.ghostOn && state.ghost && state.lapStart != null) {
       gpose = ghostPose(state.time - state.lapStart);
       if (gpose) { Object.assign(ghostKart, gpose); kartObjects(ghostKart, objs, 0.45, [0.6, 0.85, 1.4]); }
