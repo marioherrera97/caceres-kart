@@ -1,6 +1,7 @@
 // Construcción procedural del entorno a partir del trazado real
 import { Builder } from './geometry.js';
 import { rng, srgb, smoothstep } from './math.js';
+import { heightAt, slopeAt } from './terrain.js';
 
 const MODE = { COLOR: 0, TEX: 1, ASPHALT: 2, GRASS: 3, DIRT: 4, ROAD: 5, FLAG: 6, CURB: 7 };
 
@@ -388,6 +389,20 @@ export function buildWorld(track, makeBannerCanvas) {
     }
   }
 
+  // ---------- relieve real ----------
+  // todo se construye sobre el plano y = 0 y aquí se «posa» sobre el terreno: y += H(x, z).
+  // Las normales se transforman con la inversa traspuesta de esa cizalla: n' = (nx − Hx·ny, ny, nz − Hz·ny).
+  for (const { b } of batches) {
+    const v = b.v;
+    for (let k = 0; k < v.length; k += 11) {
+      const x = v[k], z = v[k + 2];
+      v[k + 1] += heightAt(x, z);
+      const [hx, hz] = slopeAt(x, z);
+      const nx = v[k + 3] - hx * v[k + 4], ny = v[k + 4], nz = v[k + 5] - hz * v[k + 4];
+      const l = Math.hypot(nx, ny, nz) || 1;
+      v[k + 3] = nx / l; v[k + 4] = ny / l; v[k + 5] = nz / l;
+    }
+  }
   return { batches, colliders, boxes, MODE };
 }
 

@@ -5,6 +5,7 @@ import { Track } from './track.js';
 import { buildWorld, makeBannerCanvas } from './world.js';
 import { loadGLB } from './gltf.js';
 import { Kart, KART } from './physics.js';
+import { heightAt, slopeAt } from './terrain.js';
 import { EngineAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -109,6 +110,19 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
 let padCamPrev = false;
+let gradeCache = null, camberCache = null; // pendiente longitudinal y lateral del trazado (1 muestra por metro)
+function trackGrade() {
+  if (gradeCache) return gradeCache;
+  const N = track.N, h = track.P.map(([x, z]) => heightAt(x, z));
+  gradeCache = new Float32Array(N); camberCache = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    gradeCache[i] = (h[(i + 2) % N] - h[(i - 2 + N) % N]) / 4;
+    // subida hacia la izquierda (eje del kart): >0 si la izquierda está más alta
+    const [hx, hz] = slopeAt(...track.P[i]), T = track.T[i];
+    camberCache[i] = hx * T[1] - hz * T[0];
+  }
+  return gradeCache;
+}
 const AP_MARGIN = 0.8;
 // piloto automático (persecución pura + perfil de velocidad por curvatura)
 function autopilot() {
@@ -122,10 +136,15 @@ function autopilot() {
   const delta = Math.atan(2 * (KART.a + KART.b) * Math.sin(alpha) / Ld);
   let vt = 40;
   for (let k = 2; k < 40; k++) {
-    const kk = Math.abs(track.K[(i0 + k) % N]) + 1e-4;
-    const vmax = Math.sqrt(KART.track.mu * KART.frontGrip * 9.81 * AP_MARGIN / kk);
+    const j = (i0 + k) % N, kk = Math.abs(track.K[j]) + 1e-4;
+    // peralte: si el lado de dentro de la curva está más alto (contraperalte) hay menos agarre útil
+    trackGrade();
+    const bank = -camberCache[j] * Math.sign(track.K[j]);
+    const vmax = Math.sqrt(Math.max(1, 9.81 * (KART.track.mu * KART.frontGrip * AP_MARGIN + bank)) / kk);
     const dist = Math.max(0, k - 2);
-    vt = Math.min(vt, Math.sqrt(vmax * vmax + 2 * 7.5 * dist));
+    // cuesta abajo frena peor (y cuesta arriba mejor): deceleración ± g·pendiente media del tramo
+    const dec = Math.max(3, 7.5 + 9.81 * trackGrade()[(i0 + (k >> 1)) % N]);
+    vt = Math.min(vt, Math.sqrt(vmax * vmax + 2 * dec * dist));
   }
   return { throttle: v < vt ? 1 : 0, brake: v > vt + 1.2 ? 1 : 0, steer: clamp(delta / KART.maxSteer, -1, 1), handbrake: false, analog: true };
 }
@@ -213,12 +232,12 @@ function flyUpdate(dt) {
     F.s += dt * 15 * F.speed;
     const h = 24 + 9 * Math.sin(F.s / track.length * Math.PI * 6); // sube y baja a lo largo de la vuelta
     const p = flyAt(F.s - 16), q = flyAt(F.s + 34);
-    want = [p[0], h, p[1]]; look = [q[0], 0, q[1]];
+    want = [p[0], h + heightAt(p[0], p[1]), p[1]]; look = [q[0], heightAt(q[0], q[1]), q[1]];
   } else {
     F.a += dt * 0.09 * F.speed;
     const R = flyPath.r * 1.25;
     want = [flyPath.cx + Math.cos(F.a) * R, 62 + 12 * Math.sin(F.a * 0.7), flyPath.cz + Math.sin(F.a) * R];
-    look = [flyPath.cx, 0, flyPath.cz];
+    look = [flyPath.cx, heightAt(flyPath.cx, flyPath.cz), flyPath.cz];
   }
   for (let i = 0; i < 3; i++) { cam.pos[i] = lerp(cam.pos[i], want[i], k); cam.look[i] = lerp(cam.look[i], look[i], k); }
   cam.fov = lerp(cam.fov, F.mode === 'route' ? 62 : 55, k); cam.up = null;
@@ -422,11 +441,12 @@ const tvSpots = [];
 for (let i = 0; i < track.N; i += 60) {
   const side = track.K[i] > 0 ? -1 : 1;
   const p = track.edge(i, side, 14);
-  if (track.minDistance(p[0], p[1]) > 6) tvSpots.push([p[0], 7, p[1]]);
+  if (track.minDistance(p[0], p[1]) > 6) tvSpots.push([p[0], 7 + heightAt(p[0], p[1]), p[1]]);
 }
 function updateCamera(dt) {
   const sh = Math.sin(kart.heading), ch = Math.cos(kart.heading);
-  const kp = [kart.x, 0, kart.z];
+  const ky = heightAt(kart.x, kart.z);
+  const kp = [kart.x, ky, kart.z];
   const k = 1 - Math.exp(-dt * 6);
   if (state.cam === 0) {
     // persecución: sigue la dirección de la velocidad suavizada
@@ -435,9 +455,10 @@ function updateCamera(dt) {
     const wantYaw = kart.heading + angDiff(vdir, kart.heading) * 0.4;
     cam.yaw = cam.yaw == null ? kart.heading : cam.yaw + angDiff(wantYaw, cam.yaw) * (1 - Math.exp(-dt * 5));
     const dist = 3.9 + kart.speed * 0.03;
-    const want = [kp[0] - Math.sin(cam.yaw) * dist, 1.55 + kart.speed * 0.012, kp[2] - Math.cos(cam.yaw) * dist];
+    const wx = kp[0] - Math.sin(cam.yaw) * dist, wz = kp[2] - Math.cos(cam.yaw) * dist;
+    const want = [wx, Math.max(ky, heightAt(wx, wz)) + 1.55 + kart.speed * 0.012, wz];
     for (let i = 0; i < 3; i++) cam.pos[i] = lerp(cam.pos[i], want[i], 1 - Math.exp(-dt * 14));
-    cam.look = [kp[0] + sh * 2.0, 0.6, kp[2] + ch * 2.0];
+    cam.look = [kp[0] + sh * 2.0, heightAt(kp[0] + sh * 2.0, kp[2] + ch * 2.0) + 0.6, kp[2] + ch * 2.0];
     cam.fov = 64 + kart.speed * 0.25;
   } else if (state.cam === 1) {
     const M = kartMatrix(kart, 0);
@@ -449,12 +470,12 @@ function updateCamera(dt) {
     tvSpots.forEach((p, i) => { const d = (p[0] - kp[0]) ** 2 + (p[2] - kp[2]) ** 2; if (d < bd) { bd = d; best = i; } });
     if (cam.tvIdx < 0 || best !== cam.tvIdx) cam.tvIdx = best;
     cam.pos = tvSpots[cam.tvIdx].slice();
-    for (let i = 0; i < 3; i++) cam.look[i] = lerp(cam.look[i], [kp[0], 0.5, kp[2]][i], k * 2);
+    for (let i = 0; i < 3; i++) cam.look[i] = lerp(cam.look[i], [kp[0], ky + 0.5, kp[2]][i], k * 2);
     const d = Math.sqrt(bd);
     cam.fov = clamp(2 * Math.atan(5 / Math.max(d, 1)) * 180 / Math.PI, 12, 70);
   } else if (state.cam === 9) { // foto de detalle del asfalto (sólo por URL: ?cam=9)
-    cam.pos = [kp[0] + ch * 2.2, 1.1, kp[2] - sh * 2.2];
-    cam.look = [kp[0] + ch * 2.2 + sh * 2.5, 0, kp[2] - sh * 2.2 + ch * 2.5];
+    cam.pos = [kp[0] + ch * 2.2, ky + 1.1, kp[2] - sh * 2.2];
+    cam.look = [kp[0] + ch * 2.2 + sh * 2.5, ky, kp[2] - sh * 2.2 + ch * 2.5];
     cam.fov = 60;
   } else if (state.cam === 4) {
     // vista desde los ojos del piloto: se ven el volante y los guantes girando
@@ -463,9 +484,9 @@ function updateCamera(dt) {
     cam.look = mat4.transformPoint(M, 0, 0.22, 3.0);
     cam.fov = 72;
   } else {
-    const want = [kp[0] - sh * 18, 26, kp[2] - ch * 18];
+    const want = [kp[0] - sh * 18, ky + 26, kp[2] - ch * 18];
     for (let i = 0; i < 3; i++) cam.pos[i] = lerp(cam.pos[i], want[i], 1 - Math.exp(-dt * 3));
-    cam.look = [kp[0] + sh * 6, 0, kp[2] + ch * 6];
+    cam.look = [kp[0] + sh * 6, ky, kp[2] + ch * 6];
     cam.fov = 55;
   }
   // vibración en césped / piano / golpes
@@ -478,8 +499,13 @@ function updateCamera(dt) {
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
 function kartMatrix(k, visual = 1, out = new Float32Array(16)) {
-  mat4.translation(k.x, 0, k.z, out);
+  mat4.translation(k.x, heightAt(k.x, k.z), k.z, out);
   mat4.multiply(out, mat4.rotationY(k.heading), out);
+  // apoyo en el terreno: cabeceo (cuesta arriba, morro arriba) y balanceo según la pendiente
+  const [hx, hz] = slopeAt(k.x, k.z, 0.6);
+  const sh = Math.sin(k.heading), ch = Math.cos(k.heading);
+  mat4.multiply(out, mat4.rotationX(-Math.atan(hx * sh + hz * ch)), out);
+  mat4.multiply(out, mat4.rotationZ(Math.atan(hx * ch - hz * sh)), out);
   if (visual) {
     const pitch = clamp(-(k.ax || 0) * 0.004, -0.04, 0.04) + (k.surface === 'grass' ? (Math.random() - 0.5) * 0.01 * Math.min(1, k.speed / 8) : 0);
     const roll = clamp((k.ay || 0) * 0.0035, -0.05, 0.05);
@@ -606,7 +632,7 @@ function loop() {
   if (!state.running && !state.fly) {
     // vista de presentación: órbita sobre el circuito
     const a = now * 0.05;
-    cam.pos = [Math.cos(a) * 140, 70, Math.sin(a) * 140]; cam.look = [0, 0, 0]; cam.fov = 55;
+    cam.pos = [Math.cos(a) * 140, 72, Math.sin(a) * 140]; cam.look = [0, heightAt(0, 0), 0]; cam.fov = 55;
   }
   if (state.running && !state.fly) updateCamera(dt);
   if (state.topView) { cam.pos = [3, 1400, -1.5]; cam.look = [3, 0, -1.5]; cam.fov = 8.2; cam.up = [0, 0, -1]; }
@@ -656,6 +682,7 @@ function loop() {
   const flyRoute = state.fly && state.fly.mode === 'route';
   const focus = flyRoute ? [cam.look[0] * 0.6 + cam.pos[0] * 0.4, 0, cam.look[2] * 0.6 + cam.pos[2] * 0.4]
     : state.fly ? [flyPath.cx, 0, flyPath.cz] : state.running ? [kart.x, 0, kart.z] : [0, 0, 0];
+  focus[1] = heightAt(focus[0], focus[2]);
   const ext = flyRoute ? 60 : state.fly ? 110 : state.running ? 40 : 110;
   const fc = mat4.transformPoint(lightView, ...focus);
   const texel = (ext * 2) / SHADOW_SIZE;

@@ -139,7 +139,7 @@
 // podía usar el index.html nuevo con el main.js viejo (botones nuevos sin funcionar). Cada carga pide
 // los módulos con ?v=… (mapa de importación); sin soporte de import maps, al menos main.js va fresco.
 (() => {
-  const v = Date.now().toString(36), files = ["audio", "geometry", "gltf", "main", "math", "physics", "renderer", "renderer_gl", "shaders", "shaders_gl", "track", "trackData", "world"], imports = {};
+  const v = Date.now().toString(36), files = ["audio", "geometry", "gltf", "main", "math", "physics", "renderer", "renderer_gl", "shaders", "shaders_gl", "terrain", "terrainData", "track", "trackData", "world"], imports = {};
   for (const f of files) imports[`./src/${f}.js`] = `./src/${f}.js?v=${v}`;
   const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
   const main = document.createElement('script'); main.type = 'module'; main.src = `./src/main.js?v=${v}`;

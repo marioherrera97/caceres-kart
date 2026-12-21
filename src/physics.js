@@ -1,6 +1,7 @@
 // Dinámica del kart: modelo bicicleta con neumáticos saturables, tracción y freno en eje trasero
 // (como un kart real: eje rígido, sin diferencial ni freno delantero), transferencia de carga.
 import { clamp } from './math.js';
+import { slopeAt } from './terrain.js';
 
 export const KART = {
   mass: 155,          // kg (kart + piloto)
@@ -148,8 +149,12 @@ export class Kart {
     const rollF = (sf.s.roll * Fzf + sr.s.roll * Fzr);
     const rollX = Math.abs(vx) > 0.05 ? rollF * Math.sign(vx) : vx / 0.05 * rollF;
 
-    const FX = Fx - Fyf * Math.sin(d) - drag * vx - rollX;
-    const FY = Fyf * Math.cos(d) + Fyr - drag * vy - (Math.abs(vx) < 1 ? vy * 300 : 0);
+    // pendiente del terreno: la gravedad empuja cuesta abajo (eje longitudinal y lateral)
+    const [hx, hz] = slopeAt(this.x, this.z);
+    const gradF = hx * sh + hz * ch, gradL = hx * Math.cos(this.heading) - hz * Math.sin(this.heading);
+    this.gradF = gradF; this.gradL = gradL;
+    const FX = Fx - Fyf * Math.sin(d) - drag * vx - rollX - K.mass * g * gradF;
+    const FY = Fyf * Math.cos(d) + Fyr - drag * vy - (Math.abs(vx) < 1 ? vy * 300 : 0) - K.mass * g * gradL;
     // eje trasero rígido: la rueda interior arrastra y amortigua la guiñada
     const MZ = K.a * Fyf * Math.cos(d) - K.b * Fyr - (Math.abs(vx) < 1 ? r * 80 : r * (3 + 1.3 * Math.abs(vx)));
 
