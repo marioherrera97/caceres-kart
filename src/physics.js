@@ -5,11 +5,11 @@ import { slopeAt } from './terrain.js';
 
 export const KART = {
   mass: 155,          // kg (kart + piloto)
-  Iz: 50,             // kg·m²
+  Iz: 41,             // kg·m²
   a: 0.60,            // CdG -> eje delantero (m)
   b: 0.44,            // CdG -> eje trasero (m)
   h: 0.26,            // altura del CdG
-  Cf: 13500, Cr: 18000,// rigidez a deriva (N/rad); eje trasero rígido = subviraje estable
+  Cf: 15600, Cr: 21000,// rigidez a deriva (N/rad); eje trasero rígido = subviraje estable
   peakCf: 1.3, peakCr: 1.08, // forma de la curva de neumático (delante cae algo tras el pico, detrás casi plana)
   frontGrip: 0.98,    // ruedas delanteras más estrechas (4,5" vs 7,1"): un punto de subviraje al límite
   power: 9600,        // W (≈13 CV)
@@ -17,7 +17,7 @@ export const KART = {
   CdA: 0.62, rho: 1.2,
   wheelR: 0.14,
   gear: 5.4,          // relación piñón/corona
-  maxSteer: 0.42,     // rad (ruedas)
+  maxSteer: 0.53,     // rad (ruedas)
   reverseMax: 3.3,    // m/s marcha atrás (≈12 km/h)
   track: { mu: 1.60, roll: 0.018 },   // slicks de alquiler en asfalto seco
   curb: { mu: 1.38, roll: 0.03 },
@@ -59,6 +59,8 @@ export class Kart {
     this.impact = 0; this.slip = 0; this.onCurb = false;
   }
 
+  get steeringLimit() { return .42 + (KART.maxSteer - .42) * clamp((14 - this.speed) / 8, 0, 1); }
+
   get speed() { return Math.hypot(this.vx, this.vy); }
 
   surfaceAt(x, z) {
@@ -85,7 +87,11 @@ export class Kart {
 
     // dirección: más suave con velocidad (ayuda con teclado)
     const v = this.speed;
-    const steerLim = K.maxSteer * (input.analog ? 1 : clamp(1.15 - v / 32, 0.42, 1));
+    const slow = clamp((14 - v) / 8, 0, 1);
+    const lock = this.steeringLimit;
+    // El piloto automático pide un ángulo de rueda. Para conducir a mano
+    // se conserva la precisión en recta y se amplía el recorrido en horquillas.
+    const steerLim = input.analog ? lock : lock * clamp(1.15 - v / 32, 0.42, 1);
     let target = input.steer * steerLim;
     // ayudas (por defecto con teclado): contravolante automático y límite de deriva delantera
     const assist = input.assist ?? !input.analog;
@@ -96,10 +102,14 @@ export class Kart {
       target += Math.sign(arNow) * ex * 0.8;                          // contravolante suave
       thr *= clamp(1 - Math.max(0, Math.abs(arNow) - 0.13) * 3, 0.45, 1); // control de tracción (suave: deja salir acelerando)
       const flow = Math.atan2(this.vy + K.a * this.r, this.vx);
-      target = clamp(target, flow - 0.2, flow + 0.2);                  // no "arar" con el morro
+      // Dosificar el gas cuando se pide más giro del que admite el eje delantero.
+      const demand = Math.abs(target - flow);
+      const corner = clamp((demand - .09) / .12, 0, 1) * clamp((v - 5) / 4, 0, 1);
+      thr *= 1 - .5 * corner * Math.abs(input.steer);
+      target = clamp(target, flow - .17, flow + .17);                  // no "arar" con el morro
     }
     target = clamp(target, -K.maxSteer, K.maxSteer);
-    const rate = input.analog ? 12 : 2.6;
+    const rate = input.analog ? 12 : 2.6 + 1.15 * slow;
     this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
     const d = this.steer;
 

@@ -124,7 +124,7 @@ function trackGrade() {
   }
   return gradeCache;
 }
-const AP_MARGIN = 0.8;
+const AP_MARGIN = 0.72;
 // piloto automático (persecución pura + perfil de velocidad por curvatura)
 function autopilot() {
   const v = kart.speed, i0 = kart.proj.i, N = track.N;
@@ -147,7 +147,7 @@ function autopilot() {
     const dec = Math.max(3, 7.5 + 9.81 * trackGrade()[(i0 + (k >> 1)) % N]);
     vt = Math.min(vt, Math.sqrt(vmax * vmax + 2 * dec * dist));
   }
-  return { throttle: v < vt ? 1 : 0, brake: v > vt + 1.2 ? 1 : 0, steer: clamp(delta / KART.maxSteer, -1, 1), handbrake: false, analog: true };
+  return { throttle: v < vt ? 1 : 0, brake: v > vt + 1.2 ? 1 : 0, steer: clamp(delta / kart.steeringLimit, -1, 1), handbrake: false, analog: true };
 }
 function readInput() {
   if (state.autopilot) return autopilot();
