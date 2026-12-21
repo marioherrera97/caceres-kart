@@ -17,6 +17,7 @@ export const KART = {
   wheelR: 0.14,
   gear: 5.4,          // relación piñón/corona
   maxSteer: 0.42,     // rad (ruedas)
+  reverseMax: 3.3,    // m/s marcha atrás (≈12 km/h)
   track: { mu: 1.60, roll: 0.018 },   // slicks de alquiler en asfalto seco
   curb: { mu: 1.38, roll: 0.03 },
   grass: { mu: 0.60, roll: 0.16 },
@@ -117,8 +118,11 @@ export class Kart {
     }
     if (input.brake > 0) {
       if (vx > 0.4) Fx -= input.brake * muR * Fzr * 0.72;
-      else if (vx < -0.4) Fx += input.brake * muR * Fzr * 0.72;
-      else if (input.throttle <= 0) Fx = -input.brake * 380; // marcha atrás lenta
+      else if (input.throttle <= 0) {
+        // marcha atrás: parado (o ya yendo hacia atrás) el freno empuja hacia atrás hasta ~12 km/h
+        // (antes, al pasar de -0,4 m/s el freno volvía a frenar y el kart se quedaba casi clavado)
+        Fx -= input.brake * 560 * clamp((K.reverseMax + vx) / 1.2, 0, 1);
+      }
     }
     if (input.handbrake && Math.abs(vx) > 0.4) Fx -= Math.sign(vx) * muR * Fzr;
     const maxFxR = muR * Fzr;

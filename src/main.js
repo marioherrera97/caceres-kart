@@ -525,7 +525,7 @@ function loop() {
     while (acc >= DT) { input = readInput(); kart.step(DT, input); acc -= DT; state.time += DT; }
     if (kart.impact > prevImpact + 0.05) audio.thump(kart.impact);
     updateLaps(state.time);
-    audio.update(kart.rpm, input.throttle, kart.slip, kart.speed, kart.surface);
+    audio.update(kart.rpm, kart.vx < -0.3 ? input.brake : input.throttle, kart.slip, kart.speed, kart.surface);
     if (Math.hypot(kart.x, kart.z) > 330) resetToTrack();
   }
   if (!state.running && !state.fly) {
