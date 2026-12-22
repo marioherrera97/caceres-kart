@@ -22,15 +22,15 @@ function instrument(renderer) {
       g.fillStyle = gradient; g.fillRect(0,0,512,224);
       g.fillStyle = '#0a100f'; g.fillRect(0,0,512,40);
       for (let i=0; i<16; i++) {
-        g.fillStyle = kart.rpm < 3500+i*445 ? '#283432' : i<9 ? '#38fc91' : i<13 ? '#ffda25' : '#ff3420';
+        g.fillStyle = kart.rpm < 2500+i*235 ? '#283432' : i<9 ? '#38fc91' : i<13 ? '#ffda25' : '#ff3420';
         g.fillRect(6+31.5*i,7,26,25);
       }
       g.fillStyle = '#12201f'; g.textAlign = 'center';
       g.font = 'bold 154px Arial'; g.fillText(Math.round(kart.speed*3.6),119,171);
       g.font = 'bold 32px Arial'; g.fillText('km/h',119,207);
       g.fillRect(233,48,4,166); g.fillRect(245,132,260,3);
-      g.font = 'bold 68px monospace'; g.fillText(Math.round(kart.rpm/10)*10,375,122);
-      g.font = 'bold 29px Arial'; g.fillText('RPM',375,71);
+      g.font = 'bold 56px monospace'; g.fillText(Math.round(kart.rpm/10)*10,375,124);
+      g.font = 'bold 29px Arial'; g.fillText('RPM',375,72);
       g.font = 'bold 56px monospace'; g.fillText('LAP '+String(lap || 1).padStart(2,'0'),374,196);
       // Matte cover glass with the top lip shading the edge of the LCD.
       const shade = g.createLinearGradient(0,40,0,65);
@@ -74,7 +74,7 @@ export async function loadCockpit(renderer) {
     const wheel = mat4.multiply(pivot, mat4.rotationZ(-kart.steer*2.2));
     const model = mat4.multiply(body,wheel);
     for (const {mesh,rough,metal,side} of parts) {
-      list.push({mesh,rough,metal,tex,mode:rough > .7 ? 9 : 1,shadow:true,
+      list.push({mesh,rough,metal,tex,mode:rough > .7 ? 9 : 1,shadow:false,
         model:side ? mat4.multiply(body,sleeveFrame(wheel,side)) : model});
     }
     display(list,model,kart,lap,time);

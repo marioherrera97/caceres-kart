@@ -2,149 +2,129 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<title>Cáceres Kart · Simulador</title>
+<meta name="claude:search" content="Simulador de karts en 3D del circuito Cáceres Kart de Torreorgaz, pensado para jugar en el móvil en horizontal. Se conduce en contrarreloj contra tu fantasma o en carrera contra cinco rivales, con volante táctil, vista desde el casco y el entorno real del circuito.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#0b0e14">
+<meta name="theme-color" content="#1b1a18">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Cáceres Kart · Simulador WebGPU</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cáceres Kart">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./assets/icon.png"><link rel="apple-touch-icon" href="./assets/icon.png">
 <style>
-  :root { --fg: #f5f5f2; --dim: #b8bcc4; --acc: #ffcf2e; --bad: #ff5a4e; --good: #4ee08a; --panel: rgba(12, 16, 24, .62); }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0b0e14; color: var(--fg); font: 15px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  canvas#gfx { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  .panel { position: fixed; background: var(--panel); backdrop-filter: blur(6px); border-radius: 10px; padding: 10px 14px; pointer-events: none; }
-  #laps { top: 14px; left: 14px; min-width: 210px; font-variant-numeric: tabular-nums; }
-  #laps .row { display: flex; justify-content: space-between; gap: 18px; }
-  #laps .k { color: var(--dim); }
-  #laps .cur { font-size: 28px; font-weight: 700; letter-spacing: .5px; }
-  #laps .delta.neg { color: var(--good); } #laps .delta.pos { color: var(--bad); }
-  #speed { right: 14px; bottom: 14px; text-align: right; min-width: 170px; }
-  #speed .v { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-  #speed .u { color: var(--dim); font-size: 13px; }
-  #rpm { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; margin-top: 8px; overflow: hidden; }
-  #rpm > div { height: 100%; width: 0; background: linear-gradient(90deg, #4ee08a, #ffcf2e 70%, #ff5a4e); }
-  #mapwrap { left: 14px; bottom: 14px; padding: 8px; }
-  #map { display: block; width: 230px; height: 190px; }
-  body.cockpit #mapwrap { bottom: auto; left: auto; right: 14px; top: 60px; padding: 5px; }
-  body.cockpit #map { width: min(16vw, 168px); height: auto; }
-  @media (min-width: 1000px) and (min-height: 600px) {
-    body.cockpit:not(.touch) #speed { display: none; }
-  }
-  #msg { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); font-size: 30px; font-weight: 800; text-shadow: 0 2px 12px rgba(0,0,0,.6); pointer-events: none; opacity: 0; transition: opacity .3s; text-align: center; }
-  #cam { top: 14px; right: 14px; color: var(--dim); font-size: 13px; }
-  #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(10,14,22,.55), rgba(6,8,12,.92)); z-index: 10; }
-  #overlay .card { max-width: 620px; width: calc(100% - 32px); background: rgba(16,20,30,.92); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 26px 28px; }
-  #overlay h1 { margin: 0 0 4px; font-size: 30px; }
-  #overlay h1 span { color: var(--acc); }
-  #overlay p { color: var(--dim); margin: 6px 0 16px; }
-  #overlay table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  #overlay td { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
-  #overlay td:first-child { color: var(--acc); width: 44%; font-family: ui-monospace, Consolas, monospace; }
-  #overlay button { margin-top: 18px; width: 100%; padding: 12px; font-size: 17px; font-weight: 700; border: 0; border-radius: 10px; background: var(--acc); color: #111; cursor: pointer; }
-  #overlay button:disabled { background: #555; color: #999; cursor: wait; }
-  #err { color: var(--bad); white-space: pre-wrap; }
-  .hidden { display: none !important; }
-  @media (max-width: 700px) { #mapwrap { display: none; } #speed .v { font-size: 34px; } }
-  /* ---- controles táctiles ---- */
-  body.touch { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  #touch { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
-  #touch .zone { position: absolute; pointer-events: auto; }
-  #steerZone { left: 0; bottom: 0; width: 50%; height: 62%; }
-  #steerBase { position: absolute; width: 170px; height: 64px; border-radius: 32px; background: rgba(255,255,255,.10); border: 2px solid rgba(255,255,255,.22);
-    left: calc(env(safe-area-inset-left) + 28px); bottom: calc(env(safe-area-inset-bottom) + 28px); transition: opacity .2s; }
-  #steerKnob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px; border-radius: 50%; background: rgba(255,255,255,.75); box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-  #touch button { position: absolute; pointer-events: auto; border: 2px solid rgba(255,255,255,.25); color: #fff; font: 700 15px system-ui, sans-serif; border-radius: 18px; touch-action: none; }
-  #tGas { right: calc(env(safe-area-inset-right) + 22px); bottom: calc(env(safe-area-inset-bottom) + 22px); width: 112px; height: 150px; background: rgba(78,224,138,.30); }
-  #tBrake { right: calc(env(safe-area-inset-right) + 148px); bottom: calc(env(safe-area-inset-bottom) + 22px); width: 96px; height: 96px; background: rgba(255,90,78,.30); }
-  #touch button.on { filter: brightness(1.8); transform: scale(.96); }
-  #tTools { position: absolute; top: calc(env(safe-area-inset-top) + 10px); right: calc(env(safe-area-inset-right) + 10px); display: flex; gap: 8px; pointer-events: auto; }
-  #tTools button { position: static; width: 46px; height: 46px; border-radius: 12px; background: rgba(12,16,24,.6); font-size: 18px; }
-  body.touch #cam { display: none !important; }
-  body.touch #speed { right: auto; left: 50%; transform: translateX(-50%); top: 10px; bottom: auto; min-width: 0; padding: 6px 14px; text-align: center; }
-  body.touch #speed .v { font-size: 30px; }
-  body.touch #laps { min-width: 150px; padding: 6px 10px; font-size: 12px; top: calc(env(safe-area-inset-top) + 10px); left: calc(env(safe-area-inset-left) + 10px); }
-  body.touch #laps .cur { font-size: 19px; }
-  body.touch #mapwrap { display: none; }
-  body.touch #msg { font-size: 22px; top: 26%; }
-  .touchOnly { display: none; } body.touch .touchOnly { display: table-row-group; } body.touch .keysOnly { display: none; }
-  #rotate { display: none; }
-  /* sobrevuelo del circuito */
-  #mapwrap { pointer-events: auto; cursor: pointer; }
-  #mapwrap::after { content: '🗺 Sobrevolar'; position: absolute; right: 12px; top: 10px; font-size: 12px; font-weight: 700; color: #fff; background: rgba(0,0,0,.55); padding: 3px 7px; border-radius: 6px; }
-  #fly { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 50%; transform: translateX(-50%); z-index: 12; display: flex; gap: 8px; align-items: center; background: var(--panel); backdrop-filter: blur(6px); border-radius: 12px; padding: 8px 10px; white-space: nowrap; }
-  #fly .t { font-weight: 700; padding: 0 6px; font-size: 14px; }
-  #fly button { border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.1); color: #fff; font: 700 14px system-ui, sans-serif; border-radius: 9px; padding: 8px 12px; cursor: pointer; touch-action: manipulation; }
-  #fly button.on { background: var(--acc); color: #111; }
-  body.flying .panel, body.flying #touch, body.flying #overlay, body.flying #msg { display: none !important; }
-  #overlay button#flyGo { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.2); margin-top: 10px; }
-  @media (orientation: portrait) { body.touch.running:not(.flying) #rotate { display: grid; position: fixed; inset: 0; z-index: 20; place-items: center; background: rgba(6,8,12,.9); font-size: 20px; text-align: center; padding: 30px; } }
+:root { --paint: #f5f2ea; --ink: #1b1a18; --tyre: #de4a1f; --lime: #9fd13c; --blue: #1f4fc4; --glass: rgba(22, 20, 18, .62); --bad: #ff6a4d; --good: #a8e04a;
+  --l: calc(env(safe-area-inset-left) + 14px); --r: calc(env(safe-area-inset-right) + 14px); --t: calc(env(safe-area-inset-top) + 10px); --b: calc(env(safe-area-inset-bottom) + 14px); }
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { height: 100%; background: var(--ink); color: var(--paint); overflow: hidden; overscroll-behavior: none; font: 500 16px/1.35 "Avenir Next", "Roboto", system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+h1, h2, .num, button { font-family: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", system-ui, sans-serif; font-stretch: condensed; }
+button { font-size: 17px; font-weight: 700; color: var(--paint); background: rgba(245, 242, 234, .12); border: 0; border-radius: 8px; padding: 0 16px; min-height: 44px; cursor: pointer; touch-action: manipulation; }
+button:active { transform: scale(.97); } button:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+button.on { background: var(--paint); color: var(--ink); } .main { background: var(--tyre); color: #fff; }
+.num { font-variant-numeric: tabular-nums; }
+#gfx { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+/* marcador */
+#hud { position: fixed; inset: 0; pointer-events: none; display: none; text-shadow: 0 1px 3px rgba(0,0,0,.75); } body.running #hud { display: block; }
+#timer { position: absolute; left: var(--l); top: var(--t); }
+#tCur { font-size: 31px; font-weight: 800; line-height: 1; } #tCur.bad { color: var(--bad); }
+#timer .sub { font-size: 14px; display: flex; gap: 12px; margin-top: 4px; } #timer .sub b { font-weight: 700; } #lapN { font-size: 14px; font-weight: 600; }
+#sec { display: flex; gap: 4px; margin: 6px 0 0; width: 148px; } #sec i { flex: 1; height: 5px; border-radius: 3px; background: rgba(245,242,234,.3); } #sec i.now { background: var(--paint); } #sec i.neg { background: var(--good); } #sec i.plus { background: var(--bad); }
+#mapBox { position: absolute; left: calc(var(--l) - 6px); top: calc(var(--t) + 84px); pointer-events: auto; cursor: pointer; } #map { width: 104px; height: 88px; display: block; }
+#top { position: absolute; top: var(--t); left: 50%; transform: translateX(-50%); text-align: center; }
+#delta { font-size: 27px; font-weight: 800; min-height: 34px; } #delta.neg { color: var(--good); } #delta.plus { color: var(--bad); } #delta.gap { font-size: 18px; }
+#place { display: none; font-weight: 800; line-height: .9; } body.race #place { display: block; } #pos { font-size: 46px; } #posN { font-size: 22px; }
+#speed { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 8px); transform: translateX(-50%); text-align: center; width: 128px; } body.cockpit #speed { display: none; }
+#spd { font-size: 44px; font-weight: 800; line-height: .95; } #speed small { font-size: 13px; } #rpm { height: 5px; border-radius: 3px; background: rgba(0,0,0,.4); overflow: hidden; margin-top: 3px; } #rpmBar { height: 100%; background: linear-gradient(90deg, var(--lime) 60%, #ffd23e 82%, var(--tyre)); transform-origin: left; transform: scaleX(0); }
+#msg { position: absolute; top: 24%; left: 50%; transform: translateX(-50%); width: min(92%, 640px); text-align: center; font-size: 27px; font-weight: 800; opacity: 0; transition: opacity .2s; font-family: "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif; } #msg.good { color: var(--good); } #msg.bad { color: var(--bad); }
+#lights { position: absolute; top: calc(var(--t) + 84px); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; background: #161412; padding: 7px 10px; border-radius: 10px; } #lights i { width: 24px; height: 24px; border-radius: 50%; background: #3a1712; } #lights i.on { background: #ff2a12; box-shadow: 0 0 22px #ff2a12; }
+#tools { position: fixed; z-index: 6; visibility: hidden; right: var(--r); top: var(--t); display: flex; gap: 8px; pointer-events: auto; } body.running:not(.flying):not(.shot) #tools { visibility: visible; } #tools button { width: 46px; padding: 0; background: var(--glass); display: grid; place-items: center; } #tools svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* mandos táctiles */
+#touch { position: fixed; inset: 0; display: none; pointer-events: none; } body.touch.running #touch { display: block; }
+#steerZone { position: absolute; left: 0; bottom: 0; width: 50%; height: 66%; pointer-events: auto; touch-action: none; }
+#rim { position: absolute; left: calc(env(safe-area-inset-left) + 34px); bottom: calc(env(safe-area-inset-bottom) + 20px); width: 124px; height: 124px; border-radius: 50%; border: 13px solid rgba(20,18,16,.55); box-shadow: 0 0 0 2px rgba(245,242,234,.45), inset 0 0 0 2px rgba(245,242,234,.45); }
+#rim::before { content: ''; position: absolute; left: -4px; right: -4px; top: 44px; height: 14px; border-radius: 7px; background: rgba(20,18,16,.55); } #rim::after { content: ''; position: absolute; left: 50%; top: -13px; width: 14px; height: 13px; margin-left: -7px; background: var(--tyre); }
+#pedals { position: absolute; right: 0; bottom: 0; width: 44%; height: 66%; pointer-events: auto; touch-action: none; }
+.pedal { --v: 0; position: absolute; bottom: calc(env(safe-area-inset-bottom) + 18px); border-radius: 14px; background: linear-gradient(to top, var(--c) calc(var(--v) * 100%), rgba(20,18,16,.5) calc(var(--v) * 100%)); border: 2px solid rgba(245,242,234,.5); font-weight: 700; font-size: 15px; display: grid; place-items: end center; padding-bottom: 8px; text-shadow: 0 1px 3px #000; }
+#pGas { --c: rgba(159,209,60,.75); right: calc(env(safe-area-inset-right) + 22px); width: 92px; height: 142px; } #pBrk { --c: rgba(222,74,31,.8); right: calc(env(safe-area-inset-right) + 128px); width: 96px; height: 108px; }
+#btns { position: absolute; left: calc(env(safe-area-inset-left) + 18px); bottom: calc(env(safe-area-inset-bottom) + 18px); display: none; gap: 12px; pointer-events: auto; } #btns button { width: 98px; height: 112px; background: rgba(20,18,16,.5); border: 2px solid rgba(245,242,234,.5); font-size: 34px; touch-action: none; } #btns button.on { background: var(--paint); }
+body[data-control=buttons] #btns { display: flex; } body[data-control=buttons] #steerZone, body[data-control=tilt] #steerZone { display: none; }
+body.autogas #pGas { display: none; } body.autogas #pBrk { right: calc(env(safe-area-inset-right) + 22px); height: 142px; }
+body.lefty #steerZone { left: auto; right: 0; } body.lefty #rim { left: auto; right: calc(env(safe-area-inset-right) + 34px); } body.lefty #btns { left: auto; right: calc(env(safe-area-inset-right) + 18px); } body.lefty #pedals { right: auto; left: 0; } body.lefty #pGas { right: auto; left: calc(env(safe-area-inset-left) + 22px); } body.lefty #pBrk { right: auto; left: calc(env(safe-area-inset-left) + 128px); } body.lefty #mapBox { left: auto; right: var(--r); top: calc(var(--t) + 56px); }
+
+/* menú */
+.screen { position: fixed; inset: 0; z-index: 10; }
+#menu { display: grid; align-items: center; background: linear-gradient(90deg, rgba(27,26,24,.93) 0 34%, rgba(27,26,24,.6) 56%, rgba(27,26,24,0) 82%); padding: var(--t) var(--r) var(--b) max(5vw, var(--l)); }
+#menu .in { width: min(100%, 440px); } h1 { font-size: clamp(40px, 11vh, 68px); line-height: .92; font-weight: 800; letter-spacing: -.01em; } #menu p { font-size: 15px; margin: 6px 0 12px; max-width: 40ch; }
+.go { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .go button { min-height: 74px; padding: 9px 14px; text-align: left; font-size: 22px; line-height: 1.1; } .go small { display: block; font: 500 13px/1.25 "Avenir Next", Roboto, system-ui, sans-serif; margin-top: 4px; }
+.go #goRace { background: var(--blue); }
+.row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .row button { flex: 1 1 auto; font-size: 15px; padding: 0 12px; }
+#loading { font-size: 15px; } #loading div { height: 6px; border-radius: 3px; background: rgba(245,242,234,.2); overflow: hidden; margin-top: 10px; } #bar { display: block; height: 100%; background: var(--tyre); transform-origin: left; transform: scaleX(.03); transition: transform .3s; }
+#err { color: var(--bad); white-space: pre-wrap; margin-top: 8px; }
+.sheet { display: grid; place-items: center; background: rgba(27,26,24,.72); } .sheet > div { background: #24221f; border-radius: 14px; padding: 18px 20px; width: min(94%, 560px); max-height: calc(100% - 24px); overflow: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.sheet h2 { font-size: 28px; line-height: 1; margin-bottom: 12px; } #settings { z-index: 14; } #settings header { display: flex; justify-content: space-between; align-items: start; position: sticky; top: -18px; background: #24221f; padding-top: 4px; margin-top: -4px; z-index: 1; }
+.opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; flex-wrap: wrap; } .opt > div { display: flex; gap: 5px; flex-wrap: wrap; } .opt button { font-size: 15px; padding: 0 12px; }
+#optNote { font-size: 14px; color: #d9cfae; }
+#pause .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #pause .main { grid-column: 1 / -1; } #pause > div { width: min(94%, 400px); }
+table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 16px; } td, th { padding: 5px 6px; text-align: right; font-variant-numeric: tabular-nums; } td:nth-child(2), th:nth-child(2) { text-align: left; } th { font-size: 13px; font-weight: 500; } tr.me { background: var(--tyre); font-weight: 700; }
+#fly { position: fixed; top: var(--t); left: 50%; transform: translateX(-50%); z-index: 12; display: flex; gap: 6px; background: var(--glass); border-radius: 12px; padding: 6px; } #fly button { font-size: 15px; padding: 0 13px; white-space: nowrap; }
+body.flying #hud, body.flying #touch, body.flying #menu, body.shot #hud, body.shot #touch { display: none !important; }
+:root.rot { --l: calc(env(safe-area-inset-top) + 14px); --r: calc(env(safe-area-inset-bottom) + 14px); --t: 10px; }
+html.rot body { position: absolute; left: 0; top: 0; width: 100vh; height: 100vw; width: 100dvh; height: 100dvw; transform-origin: 0 0; transform: translateX(100vw) rotate(90deg); }
+@media (orientation: portrait) { #menu { background: linear-gradient(0deg, rgba(27,26,24,.95) 0 46%, rgba(27,26,24,0) 82%); align-items: end; padding-left: var(--l); } }
+@media (min-width: 1100px) and (min-height: 600px) { #map { width: 170px; height: 144px; } }
 </style>
 </head>
 <body>
 <canvas id="gfx"></canvas>
 
-<div id="laps" class="panel hidden">
-  <div class="row"><span class="k">Vuelta</span><span id="lapN">–</span></div>
-  <div class="cur" id="lapCur">0:00.000</div>
-  <div class="row"><span class="k">Última</span><span id="lapLast">–</span></div>
-  <div class="row"><span class="k">Mejor</span><span id="lapBest">–</span></div>
-  <div class="row"><span class="k">Delta</span><span id="lapDelta" class="delta">–</span></div>
+<div id="hud">
+  <div id="timer"><div id="lapN"></div><div id="tCur" class="num">0:00.000</div><div class="sub num"><span>Última <b id="tLast"></b></span><span>Mejor <b id="tBest"></b></span></div><div id="sec"><i></i><i></i><i></i></div></div>
+  <div id="mapBox" title="Sobrevolar el circuito"><canvas id="map" width="260" height="220"></canvas></div>
+  <div id="top"><div id="place" class="num"><span id="pos">6</span><span id="posN">/6</span></div><div id="delta" class="num"></div></div>
+  <div id="speed" class="num"><div id="spd">0</div><small>km/h</small><div id="rpm"><div id="rpmBar"></div></div></div>
+  <div id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="msg" role="status"></div>
 </div>
-<div id="cam" class="panel hidden">Cámara: <b id="camName">Persecución</b> · C cambia</div>
-<div id="speed" class="panel hidden">
-  <div class="v" id="spd">0</div><div class="u">km/h · <span id="rpmTxt">0</span> rpm</div>
-  <div id="rpm"><div></div></div>
+<div id="touch">
+  <div id="steerZone"><div id="rim"></div></div>
+  <div id="btns"><button id="bL" aria-label="Girar a la izquierda">‹</button><button id="bR" aria-label="Girar a la derecha">›</button></div>
+  <div id="pedals"><div id="pBrk" class="pedal">Freno</div><div id="pGas" class="pedal">Gas</div></div>
 </div>
-<div id="mapwrap" class="panel hidden"><canvas id="map" width="460" height="380"></canvas></div>
-<div id="msg"></div>
+<div id="tools">
+  <button id="tCam" aria-label="Cambiar de cámara"><svg viewBox="0 0 24 24"><path d="M3 8h11v9H3zM14 11l7-4v11l-7-4"/></svg></button>
+  <button id="tRes" aria-label="Volver a la pista"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M7 2v4h4"/></svg></button>
+  <button id="tPau" aria-label="Pausa"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+</div>
 
-<div id="touch" class="hidden">
-  <div id="steerZone" class="zone"><div id="steerBase"><div id="steerKnob"></div></div></div>
-  <button id="tBrake">FRENO</button>
-  <button id="tGas">ACELERAR</button>
-  <div id="tTools"><button data-a="cam" aria-label="Cámara">🎥</button><button data-a="reset" aria-label="Volver a la pista">↺</button><button data-a="fly" aria-label="Sobrevolar el circuito">🗺</button><button data-a="pause" aria-label="Pausa">❚❚</button><button data-a="fs" aria-label="Pantalla completa">⛶</button></div>
-</div>
-<div id="fly" class="hidden">
-  <span class="t">🗺 Sobrevuelo</span>
-  <button id="flyRoute" class="on">Recorrido</button><button id="flyOrbit">Panorámica</button><button id="flySpeed">1×</button><button id="flyExit">✕ Salir</button>
-</div>
-<div id="rotate">Gira el móvil en horizontal ↻</div>
-
-<div id="overlay">
-  <div class="card">
-    <h1>Cáceres Kart <span>· Simulador</span></h1>
-    <p>Trazado real del circuito de Cáceres Kart (≈1.050 m), reconstruido desde la vista satélite. Kart modelado y horneado en Blender. Render: <b id="backend">…</b>.</p>
-    <table>
-      <tbody class="touchOnly">
-      <tr><td>Mitad izquierda</td><td>Arrastra a los lados para girar</td></tr>
-      <tr><td>Verde · Rojo</td><td>Acelerar · frenar</td></tr>
-      <tr><td>🎥 ↺ 🗺 ❚❚ ⛶</td><td>Cámara · volver a pista · sobrevolar · pausa · pantalla completa</td></tr>
-      <tr><td>Consejo</td><td>Pon el móvil en horizontal</td></tr>
-      </tbody>
-      <tbody class="keysOnly">
-      <tr><td>W / ↑</td><td>Acelerar</td></tr>
-      <tr><td>S / ↓</td><td>Frenar · marcha atrás parado</td></tr>
-      <tr><td>A D / ← →</td><td>Dirección</td></tr>
-      <tr><td>Espacio</td><td>Freno de mano</td></tr>
-      <tr><td>C</td><td>Cámara (persecución · casco · TV · dron · volante)</td></tr>
-      <tr><td>R</td><td>Volver a la pista</td></tr>
-      <tr><td>G · M · P</td><td>Fantasma · sonido · pausa</td></tr>
-      <tr><td>V · clic en el mapa</td><td>Sobrevolar el circuito</td></tr>
-      <tr><td>O · T</td><td>Piloto automático · ayudas de conducción</td></tr>
-      <tr><td>Mando</td><td>Stick izq. · RT acelera · LT frena · Y cámara</td></tr>
-      </tbody>
-    </table>
-    <div id="err"></div>
-    <button id="go" disabled>Cargando…</button>
-    <button id="flyGo" disabled>🗺 Sobrevolar el circuito</button>
+<div id="menu" class="screen">
+  <div class="in">
+    <h1>Cáceres Kart</h1>
+    <div id="loading"><p>Cargando el circuito de Torreorgaz…</p><div><span id="bar"></span></div></div>
+    <div id="menuMain" hidden>
+      <p>1.041 metros medidos sobre la foto aérea, con sus cuestas, sus encinas y su horizonte.</p>
+      <div class="go">
+        <button id="goTime" class="main">Contrarreloj<small id="mBest"></small></button>
+        <button id="goRace">Carrera<small id="raceInfo"></small></button>
+      </div>
+      <div class="row"><button data-model="k270">Kart 270 · 9 CV</button><button data-model="k400">Kart 400 · 13 CV</button></div>
+      <div class="row"><button id="goSet">Ajustes</button><button id="goFly">Sobrevolar el circuito</button></div>
+    </div>
+    <div id="err" role="alert"></div>
   </div>
 </div>
+<div id="settings" class="screen sheet" hidden><div><header><h2>Ajustes</h2><button id="setX">Listo</button></header><div id="opts"></div><p id="optNote"></p><p style="font-size:13px;margin-top:10px">Mapas y relieve: PNOA, LiDAR-PNOA, MDT y MDS, CC BY 4.0 scne.es. Cielo: Poly Haven, CC0.</p></div></div>
+<div id="pause" class="screen sheet" hidden><div><h2>Pausa</h2><div class="btns"><button id="pGo" class="main">Continuar</button><button id="pRe">Reiniciar</button><button id="pSet">Ajustes</button><button id="pFly">Sobrevolar</button><button id="pMenu">Salir al menú</button></div></div></div>
+<div id="results" class="screen sheet" hidden><div><h2 id="resTitle"></h2><table><thead><tr><th>Pos.</th><th>Piloto</th><th>Tiempo</th><th>Mejor vuelta</th></tr></thead><tbody id="resBody"></tbody></table><div class="row"><button id="rRe" class="main">Otra carrera</button><button id="rMenu">Menú</button></div></div></div>
+<div id="fly" hidden><button id="flyRoute">Recorrido</button><button id="flyOrbit">Panorámica</button><button id="flySpeed">1×</button><button id="flyExit">Salir</button></div>
 
 <script>
-// Evita mezclar versiones: GitHub Pages deja los .js 10 min en caché y, tras publicar, el navegador
-// podía usar el index.html nuevo con el main.js viejo (botones nuevos sin funcionar). Cada carga pide
-// los módulos con ?v=… (mapa de importación); sin soporte de import maps, al menos main.js va fresco.
+// GitHub Pages guarda los .js diez minutos en caché: cada visita pide todos los módulos con la misma marca
+// de tiempo para no mezclar versiones tras publicar.
 (() => {
-  const v = Date.now().toString(36), files = ["audio", "geometry", "gltf", "main", "math", "physics", "renderer", "renderer_gl", "shaders", "shaders_gl", "terrain", "cockpit", "elevation", "elevationData", "track", "trackData", "world"], imports = {};
+  const v = Date.now().toString(36), files = ["audio", "cockpit", "controls", "driver", "fx", "geometry", "gltf", "main", "math", "physics", "renderer", "sceneData", "shaders", "terrain", "track", "trackData", "world"], imports = {};
   for (const f of files) imports[`./src/${f}.js`] = `./src/${f}.js?v=${v}`;
   const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
   const main = document.createElement('script'); main.type = 'module'; main.src = `./src/main.js?v=${v}`;

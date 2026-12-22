@@ -1,252 +1,297 @@
-// Dinámica del kart: modelo bicicleta con neumáticos saturables, tracción y freno en eje trasero
-// (como un kart real: eje rígido, sin diferencial ni freno delantero), transferencia de carga.
+// Dinámica del kart: chasis rígido sobre cuatro ruedas (sin suspensión, los neumáticos son el muelle),
+// eje trasero macizo sin diferencial, motor y freno solo detrás, como un kart de alquiler de verdad.
+//
+//  · Cada rueda tiene su carga (muelle vertical), su superficie y su deslizamiento combinado.
+//  · El eje macizo obliga a las dos ruedas traseras a girar igual: en curva una arrastra y el kart
+//    subvira hasta que el avance de la dirección levanta la trasera interior. No está «programado»:
+//    sale del reparto de cargas y de las fuerzas de cada rueda.
+//  · Fuerzas de neumático en función del deslizamiento total (bloquear o patinar quita agarre lateral).
 import { clamp } from './math.js';
-import { slopeAt } from './terrain.js';
+import { heightAt, sampleTerrain } from './terrain.js';
 
 export const KART = {
-  mass: 155,          // kg (kart + piloto)
-  Iz: 41,             // kg·m²
-  a: 0.60,            // CdG -> eje delantero (m)
-  b: 0.44,            // CdG -> eje trasero (m)
-  h: 0.26,            // altura del CdG
-  Cf: 15600, Cr: 21000,// rigidez a deriva (N/rad); eje trasero rígido = subviraje estable
-  peakCf: 1.3, peakCr: 1.08, // forma de la curva de neumático (delante cae algo tras el pico, detrás casi plana)
-  frontGrip: 0.98,    // ruedas delanteras más estrechas (4,5" vs 7,1"): un punto de subviraje al límite
-  power: 9600,        // W (≈13 CV)
-  maxDrive: 980,      // N fuerza máx a baja velocidad (embrague centrífugo)
+  mass: 155,             // kg (kart + piloto)
+  Iz: 39, Ip: 19, Ir: 13, // inercias de guiñada, cabeceo y balanceo (kg·m²)
+  a: 0.60, b: 0.44,      // centro de gravedad -> eje delantero / trasero (m)
+  twF: 1.03, twR: 1.15,  // vías
+  h: 0.25,               // altura del centro de gravedad
+  kt: 62000, ct: 620,    // rigidez y amortiguación vertical de cada neumático
+  jack: 0.021,           // m que baja la rueda delantera interior por radián de volante (avance)
+  maxSteer: 0.56,        // rad en las ruedas
   CdA: 0.62, rho: 1.2,
-  wheelR: 0.14,
-  gear: 5.4,          // relación piñón/corona
-  maxSteer: 0.53,     // rad (ruedas)
-  reverseMax: 3.3,    // m/s marcha atrás (≈12 km/h)
-  track: { mu: 1.60, roll: 0.018 },   // slicks de alquiler en asfalto seco
-  curb: { mu: 1.38, roll: 0.03 },
-  grass: { mu: 0.60, roll: 0.16 },
-  dirt: { mu: 0.80, roll: 0.08 },
+  wheelR: 0.14, axleI: 0.42,
+  reverseMax: 3.3,
+  F: { C: 1.42, sp: 0.150, grip: 0.97 }, // goma delantera: pico de deslizamiento y caída
+  R: { C: 1.26, sp: 0.135, grip: 1.03 }, // trasera más ancha, más progresiva
+  loadSens: 0.075,       // pierde algo de coeficiente al cargarla
+  surf: {
+    track: { mu: 1.66, roll: 0.016, amp: 0.0015, name: 'track' },
+    curb: { mu: 1.50, roll: 0.022, amp: 0.004, name: 'curb' },
+    dirt: { mu: 0.86, roll: 0.075, amp: 0.0045, name: 'dirt' },
+    grass: { mu: 0.66, roll: 0.125, amp: 0.0065, name: 'grass' },
+  },
 };
+export const MODELS = {
+  k400: { name: '400 cc · 13 CV', power: 9600, maxDrive: 940, vRef: 27.5 },
+  k270: { name: '270 cc · 9 CV', power: 6700, maxDrive: 700, vRef: 23.5 },
+};
+export const RPM_MAX = 6200;
 
-// curva tipo Pacejka simplificada: pendiente inicial = C, pico = Fmax, caída suave después
-function tire(alpha, C, Fmax, Cs) {
-  const F = Math.max(Fmax, 1);
-  const B = C / (Cs * F);
-  const x = Math.min(Math.abs(B * alpha), 12);
-  return Math.sign(alpha) * F * Math.sin(Cs * Math.atan(x));
-}
+// ayudas a la conducción: 0 casi ninguna (trompea si te pasas), 1 media, 2 completa
+export const ASSIST = [
+  { name: 'Realista', counter: 0.22, tc: 0.2, abs: 0.25, yaw: 0.2 },
+  { name: 'Media', counter: 0.55, tc: 0.6, abs: 0.7, yaw: 0.5 },
+  { name: 'Completa', counter: 0.95, tc: 1, abs: 1, yaw: 1 },
+];
+
+// rugosidad del suelo: suma de ondas inconmensurables, barata y continua
+const bumps = (x, z) => 0.5 * Math.sin(x * 1.9 + 1.3 * Math.sin(z * 0.83)) + 0.35 * Math.sin(z * 3.7 + x * 2.3) + 0.25 * Math.sin(x * 7.1 - z * 6.3) + 0.12 * Math.sin(x * 13.7 + z * 11.9);
+
+const ter = [0, 0, 0];
 
 export class Kart {
-  constructor(track, colliders, boxes) {
-    this.track = track;
-    this.colliders = colliders;
-    this.boxes = boxes;
-    this.grid = new Map();
-    for (const c of colliders) {
-      const k = `${Math.floor(c.x / 4)},${Math.floor(c.z / 4)}`;
-      if (!this.grid.has(k)) this.grid.set(k, []);
-      this.grid.get(k).push(c);
-    }
+  constructor(track, walls, { model = 'k400', rate = 1 } = {}) {
+    this.track = track; this.walls = walls;
+    this.model = MODELS[model]; this.rate = rate;
+    this.w = [0, 1, 2, 3].map((i) => ({ // 0 DI, 1 DD, 2 TI, 3 TD (I = izquierda)
+      x: 0, z: 0, fwd: i < 2 ? KART.a : -KART.b, left: (i % 2 ? -1 : 1) * (i < 2 ? KART.twF : KART.twR) / 2,
+      Fz: 380, comp: 0, s: KART.surf.track, slip: 0, sx: 0, sy: 0, gy: 0, pr: { i: 0, lat: 0, s: 0, halfW: 4 },
+    }));
     this.reset(track.N - 14);
   }
+  setModel(m) { this.model = MODELS[m] || MODELS.k400; }
 
-  reset(idx) {
-    const p = this.track.poseAt(idx);
+  reset(idx, lat = 0) {
+    const p = this.track.poseAt(idx, lat), K = KART;
     this.x = p.x; this.z = p.z; this.heading = p.heading;
-    this.vx = 0; this.vy = 0; this.r = 0;
-    this.steer = 0; this.ax = 0; this.ay = 0;
-    this.wheelSpinF = 0; this.wheelSpinR = 0;
-    this.rpm = 2200; this.surface = 'track';
-    this.hint = (idx + this.track.N) % this.track.N;
+    this.vx = 0; this.vy = 0; this.r = 0; this.steer = 0; this.ax = 0; this.ay = 0; this.axS = 0; this.ayS = 0;
+    this.omega = 0; this.rpm = 1700; this.wheelSpinF = 0; this.wheelSpinR = 0; this.throttle = 0; this.brake = 0;
+    this.temp = 0.55; this.vib = 0;
+    // cuerpo vertical: altura del chasis y sus giros respecto a la horizontal
+    sampleTerrain(this.x, this.z, ter); const sh = Math.sin(p.heading), ch = Math.cos(p.heading);
+    this.y = ter[0]; this.vyy = 0;
+    this.pitch = Math.atan(ter[1] * sh + ter[2] * ch); this.pitchV = 0; // + = morro arriba
+    this.roll = Math.atan(ter[1] * ch - ter[2] * sh); this.rollV = 0;   // + = lado izquierdo arriba
+    this.sag = K.mass * 9.81 / (4 * K.kt); this.y -= this.sag;
+    this.hint = ((idx % this.track.N) + this.track.N) % this.track.N;
     this.proj = this.track.project(this.x, this.z, this.hint);
-    this.impact = 0; this.slip = 0; this.onCurb = false;
+    this.surface = 'track'; this.impact = 0; this.slip = 0; this.slipR = 0; this.slipF = 0; this.lift = 0; this.onCurb = false; this.offAll = false;
+    for (const w of this.w) { w.pr.i = this.hint; w.Fz = 380; w.slip = 0; }
   }
-
-  get steeringLimit() { return .42 + (KART.maxSteer - .42) * clamp((14 - this.speed) / 8, 0, 1); }
-
   get speed() { return Math.hypot(this.vx, this.vy); }
 
-  surfaceAt(x, z) {
-    const pr = this.track.project(x, z, this.hint);
-    const off = Math.abs(pr.lat) - pr.halfW;
-    if (off < 0) return { s: KART.track, name: 'track', pr };
-    if (off < 0.6) return { s: KART.dirt, name: 'edge', pr };
-    return { s: KART.grass, name: 'grass', pr };
+  // ángulo máximo útil a cada velocidad: geometría del giro al límite de agarre + deriva de pico
+  steerLimit(v) {
+    const L = KART.a + KART.b, g = 1.36 * 9.81;
+    return Math.min(KART.maxSteer, Math.atan(L * g / Math.max(v * v, 1)) + 0.15);
+  }
+
+  _surface(w) {
+    const pr = this.track.project(w.x, w.z, this.hint, 6, w.pr), off = Math.abs(pr.lat) - pr.halfW, S = KART.surf;
+    if (off < 0) return S.track;
+    if (off < 0.5) return Math.abs(this.track.K[pr.i]) > 1 / 40 ? S.curb : S.dirt;
+    return off < 0.9 ? S.dirt : S.grass;
   }
 
   step(dt, input) {
-    const K = KART, g = 9.81, L = K.a + K.b;
+    const K = KART, M = this.model, g = 9.81, m = K.mass, L = K.a + K.b;
     const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
-    // ejes en mundo
-    const fx = this.x + sh * K.a, fz = this.z + ch * K.a;
-    const rx = this.x - sh * K.b, rz = this.z - ch * K.b;
-    const sf = this.surfaceAt(fx, fz), sr = this.surfaceAt(rx, rz);
-    this.proj = this.track.project(this.x, this.z, this.hint);
-    this.hint = this.proj.i;
-    this.surface = sr.name === 'track' && sf.name === 'track' ? 'track' : (sr.name === 'grass' || sf.name === 'grass') ? 'grass' : 'edge';
-    // ¿sobre piano? (franja interior en curvas cerradas)
-    const offC = Math.abs(this.proj.lat) - this.proj.halfW;
-    this.onCurb = Math.abs(this.track.K[this.proj.i]) > 1 / 17 && offC > -0.9 && offC < 0.9 && Math.sign(this.proj.lat) === Math.sign(this.track.K[this.proj.i]);
+    const v = this.speed, vx0 = this.vx;
+    this.proj = this.track.project(this.x, this.z, this.hint, 25, this.proj); this.hint = this.proj.i;
+    const A = ASSIST[input.assist ?? 1];
 
-    // dirección: más suave con velocidad (ayuda con teclado)
-    const v = this.speed;
-    const slow = clamp((14 - v) / 8, 0, 1);
-    const lock = this.steeringLimit;
-    // El piloto automático pide un ángulo de rueda. Para conducir a mano
-    // se conserva la precisión en recta y se amplía el recorrido en horquillas.
-    const steerLim = input.analog ? lock : lock * clamp(1.15 - v / 32, 0.42, 1);
-    let target = input.steer * steerLim;
-    // ayudas (por defecto con teclado): contravolante automático y límite de deriva delantera
-    const assist = input.assist ?? !input.analog;
-    let thr = input.throttle;
-    if (assist && this.vx > 3) {
-      const arNow = Math.atan2(this.vy - K.b * this.r, this.vx);
-      const ex = Math.max(0, Math.abs(arNow) - 0.07);
-      target += Math.sign(arNow) * ex * 0.8;                          // contravolante suave
-      thr *= clamp(1 - Math.max(0, Math.abs(arNow) - 0.13) * 3, 0.45, 1); // control de tracción (suave: deja salir acelerando)
-      const flow = Math.atan2(this.vy + K.a * this.r, this.vx);
-      // Dosificar el gas cuando se pide más giro del que admite el eje delantero.
-      const demand = Math.abs(target - flow);
-      const corner = clamp((demand - .09) / .12, 0, 1) * clamp((v - 5) / 4, 0, 1);
-      thr *= 1 - .5 * corner * Math.abs(input.steer);
-      target = clamp(target, flow - .17, flow + .17);                  // no "arar" con el morro
+    // ---------- mandos ----------
+    let thr = clamp(input.throttle, 0, 1), brk = clamp(input.brake, 0, 1);
+    const kin = 1 - clamp((Math.abs(this.vx) - 0.8) / 2.4, 0, 1); // 1 casi parado: rueda sin deslizar
+    const beta = v > 2 && this.vx > 0 ? Math.atan2(this.vy, this.vx) : 0;
+    const aR = v > 2 && this.vx > 0 ? Math.atan2(this.vy - K.b * this.r, this.vx) : 0;
+    let target = clamp(input.steer, -1, 1) * (input.raw ? K.maxSteer : this.steerLimit(v));
+    if (v > 3 && this.vx > 0) {
+      const ex = Math.max(0, Math.abs(aR) - 0.09);
+      target += Math.sign(aR) * ex * A.counter * 1.1;                         // contravolante
+      if (A.yaw > 0) { const fl = Math.atan2(this.vy + K.a * this.r, this.vx), lim = K.F.sp * (1.9 - 0.75 * A.yaw); target = clamp(target, fl - lim, fl + lim); }
+      thr *= 1 - A.tc * clamp((this.slipR - 0.13) * 5, 0, 0.75);              // control de tracción
+      brk *= 1 - A.abs * clamp((this.slipR - 0.12) * 6, 0, 0.8);              // antibloqueo
     }
     target = clamp(target, -K.maxSteer, K.maxSteer);
-    const rate = input.analog ? 12 : 2.6 + 1.15 * slow;
+    const rate = (input.steerRate ?? 5.5) * (0.55 + 0.45 * clamp((16 - v) / 10, 0, 1));
     this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
-    const d = this.steer;
+    this.throttle += clamp(thr - this.throttle, -9 * dt, 7 * dt); this.brake += clamp(brk - this.brake, -12 * dt, 9 * dt);
+    const d = this.steer, td = Math.tan(d);
 
-    // cargas
-    let Fzf = (K.mass * g * K.b - K.mass * this.ax * K.h) / L;
-    let Fzr = (K.mass * g * K.a + K.mass * this.ax * K.h) / L;
-    Fzf = Math.max(Fzf, 120); Fzr = Math.max(Fzr, 120);
-    const muF = sf.s.mu * K.frontGrip * (this.onCurb ? 0.92 : 1), muR = sr.s.mu * (this.onCurb ? 0.92 : 1);
-
-    // tracción / freno (eje trasero)
-    const vx = this.vx, vy = this.vy, r = this.r;
-    let Fx = 0;
-    if (thr > 0) {
-      const vxs = Math.max(Math.abs(vx), 1);
-      Fx = thr * Math.min(K.maxDrive, K.power / vxs);
-      if (vx < -0.5) Fx += thr * muR * Fzr * 0.8; // frenar marcha atrás
+    // ---------- ruedas: posición, superficie y carga vertical ----------
+    const sp = Math.sin(this.pitch), sr = Math.sin(this.roll);
+    let Fzs = 0, Mp = 0, Mr = 0, grassN = 0, curbN = 0, vib = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = this.w[i];
+      w.x = this.x + sh * w.fwd + ch * w.left; w.z = this.z + ch * w.fwd - sh * w.left;
+      const s = w.s = this._surface(w);
+      if (s.name === 'grass' || s.name === 'dirt') grassN++; else if (s.name === 'curb') curbN++;
+      let gy = heightAt(w.x, w.z) + bumps(w.x, w.z) * s.amp;
+      if (s.name === 'curb') { const o = Math.abs(w.pr.lat) - w.pr.halfW; gy += (0.013 + 0.004 * Math.sin(w.pr.s * 11)) * clamp(Math.min(o, 0.5 - o) / 0.14, 0, 1); }
+      if (i < 2) gy += K.jack * d * (i === 0 ? 1 : -1);                       // avance: baja la rueda interior
+      const gv = clamp((gy - w.gy) / dt, -2.5, 2.5); w.gy = gy;
+      const by = this.y + sp * w.fwd + sr * w.left, bv = this.vyy + this.pitchV * w.fwd + this.rollV * w.left;
+      w.comp = gy - by;
+      let F = w.comp > 0 ? K.kt * w.comp + K.ct * (gv - bv) : 0;
+      F = clamp(F, 0, 2600); w.Fz = F;
+      Fzs += F; Mp += F * w.fwd; Mr += F * w.left;
+      vib += Math.abs(gv - bv) * s.amp;
     }
-    if (input.brake > 0) {
-      if (vx > 0.4) Fx -= input.brake * muR * Fzr * 0.72;
-      else if (input.throttle <= 0) {
-        // marcha atrás: parado (o ya yendo hacia atrás) el freno empuja hacia atrás hasta ~12 km/h
-        // (antes, al pasar de -0,4 m/s el freno volvía a frenar y el kart se quedaba casi clavado)
-        Fx -= input.brake * 560 * clamp((K.reverseMax + vx) / 1.2, 0, 1);
-      }
+    this.vib += (vib - this.vib) * Math.min(1, dt * 10);
+
+    // ---------- motor, embrague y freno sobre el eje macizo ----------
+    const wv = this.omega * K.wheelR;
+    let T = 0;
+    if (this.throttle > 0.01) {
+      const over = clamp((Math.abs(wv) - M.vRef) / 0.8, 0, 1);                // limitador
+      T = this.throttle * Math.min(M.maxDrive, M.power / Math.max(Math.abs(wv), 1)) * K.wheelR * (1 - over);
+      if (this.vx < -0.4) T += this.throttle * 60;
     }
-    if (input.handbrake && Math.abs(vx) > 0.4) Fx -= Math.sign(vx) * muR * Fzr;
-    const maxFxR = muR * Fzr;
-    Fx = clamp(Fx, -maxFxR, maxFxR);
-
-    // deriva
-    const vxe = Math.max(Math.abs(vx), 1.2) * (vx < 0 ? -1 : 1);
-    const af = Math.atan2(vy + K.a * r, Math.abs(vxe)) - d * Math.sign(vxe);
-    const ar = Math.atan2(vy - K.b * r, Math.abs(vxe));
-    // elipse de fricción blanda: la tracción/frenada resta agarre lateral, sin anularlo del todo
-    const Ff = muF * Fzf, Fr = muR * Fzr * Math.sqrt(Math.max(0.35, 1 - 0.4 * (Fx / maxFxR) ** 2));
-    let Fyf = -tire(af, K.Cf, Ff, K.peakCf), Fyr = -tire(ar, K.Cr, Fr, K.peakCr);
-    if (vx < 0) { Fyf = -Fyf; }
-    if (input.handbrake) Fyr *= 0.45;
-    // a muy baja velocidad el ángulo de deriva no está definido (vx → 0): en vez de fuerzas de
-    // neumático se usa la geometría pura de la dirección (modelo cinemático), así parado no gira
-    const kin = 1 - clamp((Math.abs(vx) - 1) / 3, 0, 1); // 1 por debajo de 1 m/s, 0 desde 4 m/s
-    Fyf *= 1 - kin; Fyr *= 1 - kin;
-    this.slip = Math.max(Math.abs(af), Math.abs(ar)) * (1 - kin);
-
-    const sp = Math.hypot(vx, vy);
-    const drag = 0.5 * K.rho * K.CdA * sp;
-    const rollF = (sf.s.roll * Fzf + sr.s.roll * Fzr);
-    const rollX = Math.abs(vx) > 0.05 ? rollF * Math.sign(vx) : vx / 0.05 * rollF;
-
-    // pendiente del terreno: la gravedad empuja cuesta abajo (eje longitudinal y lateral)
-    const [hx, hz] = slopeAt(this.x, this.z);
-    const gradF = hx * sh + hz * ch, gradL = hx * Math.cos(this.heading) - hz * Math.sin(this.heading);
-    this.gradF = gradF; this.gradL = gradL;
-    const FX = Fx - Fyf * Math.sin(d) - drag * vx - rollX - K.mass * g * gradF;
-    const FY = Fyf * Math.cos(d) + Fyr - drag * vy - (Math.abs(vx) < 1 ? vy * 300 : 0) - K.mass * g * gradL;
-    // eje trasero rígido: la rueda interior arrastra y amortigua la guiñada
-    const MZ = K.a * Fyf * Math.cos(d) - K.b * Fyr - (Math.abs(vx) < 1 ? r * 80 : r * (3 + 1.3 * Math.abs(vx)));
-
-    this.ax = FX / K.mass; this.ay = FY / K.mass;
-    this.vx += (this.ax + r * vy) * dt;
-    this.vy += (this.ay - r * vx) * dt;
-    this.r += (MZ / K.Iz) * dt;
-    if (kin > 0) {
-      // rodadura sin deslizar: guiñada = v·tan(δ)/L y el eje trasero no se desplaza de lado
-      const rK = this.vx * Math.tan(d) / L;
-      this.r += (rK - this.r) * kin;
-      this.vy += (rK * K.b - this.vy) * kin;
+    let Tb = 0; // par que se opone al giro
+    if (this.brake > 0.01) {
+      if (this.vx > 0.35 || this.omega * K.wheelR > 0.5) Tb = this.brake * 205;
+      else if (this.throttle <= 0.01) T = -this.brake * 78 * clamp((K.reverseMax + this.vx) / 1.2, 0, 1); // marcha atrás
     }
-    if (Math.abs(this.vx) < 0.02 && input.throttle <= 0 && input.brake <= 0) this.vx *= 0.9;
+    if (this.throttle < 0.05 && this.vx > 3) Tb += 9 + 0.55 * this.vx;        // freno motor
+    if (input.handbrake) Tb += 420;
 
-    // integrar posición
-    const lx = Math.cos(this.heading), lz = -Math.sin(this.heading); // izquierda
-    this.x += (this.vx * sh + this.vy * lx) * dt;
-    this.z += (this.vx * ch + this.vy * lz) * dt;
-    this.heading += this.r * dt;
+    // ---------- fuerzas de cada rueda ----------
+    let FX = 0, FY = 0, MZ = 0, Fr = 0, dF = 0, slipF = 0, slipR = 0, heat = 0;
+    const tk = 0.955 + 0.045 * clamp(this.temp, 0, 1);
+    const damp = clamp(v / 6, 0.25, 1);
+    for (let i = 0; i < 4; i++) {
+      const w = this.w[i], front = i < 2, P = front ? K.F : K.R;
+      const ux = this.vx - this.r * w.left, uy = this.vy + this.r * w.fwd;    // velocidad del punto de contacto
+      let dw = 0;
+      if (front) dw = Math.atan(td / (1 - (td * w.left * 0.8) / L));          // Ackermann al 80 %
+      const c = Math.cos(dw), s = Math.sin(dw), lx = ux * c + uy * s, ly = uy * c - ux * s;
+      const ref = Math.max(Math.abs(lx), 2.2);
+      const sy = ly / ref, sx = front ? 0 : (lx - wv) / ref;                  // >0 = la rueda frena al kart
+      const sl = Math.hypot(sx, sy);
+      const mu = w.s.mu * P.grip * tk * (1 - K.loadSens * (w.Fz / 380 - 1));
+      const Fm = Math.max(0, mu) * w.Fz, B = Math.tan(Math.PI / (2 * P.C)) / P.sp;
+      const f = sl > 1e-6 ? Fm * Math.sin(P.C * Math.atan(B * sl)) / sl : Fm * P.C * B;
+      let fx = -f * sx - w.s.roll * w.Fz * clamp(lx / 0.3, -1, 1), fy = -f * sy;
+      if (!front) { Fr += -f * sx; dF += f / ref; }
+      fy *= 1 - kin;
+      const X = fx * c - fy * s, Y = fy * c + fx * s;
+      FX += X; FY += Y; MZ += Y * w.fwd - X * w.left * (1 - kin);
+      w.sx = sx; w.sy = sy; w.slip = sl * (1 - kin);
+      if (front) slipF = Math.max(slipF, w.slip); else slipR = Math.max(slipR, w.Fz > 60 ? w.slip : 0);
+      heat += sl * Fm * v;
+    }
+    // giro del eje: integración implícita (el neumático es muy rígido a baja velocidad)
+    const R = K.wheelR, I = K.axleI, k = dF * R * R;
+    let om = this.omega + (dt * (T - Fr * R) + dt * k * this.ax * dt / R) / (I + dt * k);
+    if (Tb > 0) { const q = dt * Tb / (I + dt * k); om = Math.abs(om) <= q ? 0 : om - Math.sign(om) * q; }
+    this.omega = om;
+    this.slipF += (slipF - this.slipF) * Math.min(1, dt * 40); this.slipR += (slipR - this.slipR) * Math.min(1, dt * 40); this.slip = Math.max(this.slipF, this.slipR);
+    this.temp += (clamp(0.35 + heat * 4.5e-5, 0, 1.15) - this.temp) * dt * 0.035;
 
-    this._collide(dt);
+    const drag = 0.5 * K.rho * K.CdA * v;
+    sampleTerrain(this.x, this.z, ter);
+    const gF = ter[1] * sh + ter[2] * ch, gL = ter[1] * ch - ter[2] * sh;
+    this.gradF = gF; this.gradL = gL;
+    FX += -drag * this.vx - m * g * gF * (Math.abs(this.vx) < 0.15 && thr < 0.01 ? 0 : 1); FY += -drag * this.vy - m * g * gL * (1 - kin);
+    MZ -= this.r * (Math.abs(this.vx) < 1 ? 60 : 9) * damp;
 
-    // ruedas y motor
-    this.wheelSpinF += this.vx / 0.135 * dt;
-    const rearSlip = input.throttle > 0 && Math.abs(Fx) >= maxFxR * 0.99 ? 6 : 0;
-    this.wheelSpinR += (this.vx / K.wheelR + rearSlip * input.throttle) * dt;
-    const wheelRpm = Math.abs(this.vx) / (2 * Math.PI * K.wheelR) * 60 * K.gear;
-    const clutch = 2400 + input.throttle * 5200;
-    const rpmTarget = Math.max(wheelRpm, input.throttle > 0 && wheelRpm < clutch ? clutch * Math.min(1, 0.5 + wheelRpm / clutch) : 2100);
-    this.rpm += (Math.min(rpmTarget, 15500) - this.rpm) * Math.min(1, dt * 12);
+    // ---------- integración ----------
+    this.ax = FX / m; this.ay = FY / m;
+    this.vx += (this.ax + this.r * this.vy) * dt; this.vy += (this.ay - this.r * vx0) * dt; this.r += MZ / K.Iz * dt;
+    if (kin > 0) { // casi parado: geometría pura de la dirección, sin girar sobre sí mismo
+      const rK = this.vx * td / L, q = kin * Math.min(1, dt * 60);
+      this.r += (rK - this.r) * q; this.vy += (rK * K.b - this.vy) * q;
+      if (Math.abs(this.vx) < 0.12 && thr < 0.01 && brk < 0.01) { this.vx *= 0.96; this.omega *= 0.9; }
+    }
+    this.axS += (this.ax - this.axS) * Math.min(1, dt * 14); this.ayS += (this.ay - this.ayS) * Math.min(1, dt * 14);
+    this.x += (this.vx * sh + this.vy * ch) * dt; this.z += (this.vx * ch - this.vy * sh) * dt; this.heading += this.r * dt;
+
+    // chasis en vertical: el peso, más el par de vuelco de las fuerzas del suelo
+    this.vyy += (Fzs / m - g) * dt; this.y += this.vyy * dt;
+    this.pitchV += (Mp + (FX + drag * this.vx) * K.h) / K.Ip * dt; this.rollV += (Mr + FY * K.h) / K.Ir * dt;
+    this.pitchV *= 1 - 1.5 * dt; this.rollV *= 1 - 1.5 * dt;
+    this.pitch += this.pitchV * dt; this.roll += this.rollV * dt;
+    const pG = Math.atan(gF), rG = Math.atan(gL);
+    this.pitch = clamp(this.pitch, pG - 0.16, pG + 0.16); this.roll = clamp(this.roll, rG - 0.14, rG + 0.14);
+    if (this.y < ter[0] - 0.05) { this.y = ter[0] - 0.05; this.vyy = Math.max(0, this.vyy); }
+
+    const inner = this.steer > 0 ? this.w[2] : this.w[3];
+    this.lift = Math.abs(this.steer) > 0.05 && inner.Fz < 15 ? 1 : 0;
+    this.surface = grassN >= 2 ? 'grass' : curbN ? 'curb' : grassN ? 'dirt' : 'track';
+    this.onCurb = curbN > 0; this.offAll = grassN === 4;
+
     this.impact *= Math.exp(-dt * 6);
+    this.walls?.collide(this);
+
+    // ---------- ruedas visibles y régimen ----------
+    this.wheelSpinF += this.vx / 0.135 * dt; this.wheelSpinR += this.omega * dt;
+    const wr = Math.abs(this.omega) * K.wheelR / M.vRef * RPM_MAX, clutch = this.vx < -0.3 ? 2300 + 500 * this.brake : 1700 + 1500 * this.throttle;
+    const goal = Math.min(RPM_MAX * 1.01, Math.max(wr, clutch));
+    this.rpm += (goal - this.rpm) * Math.min(1, dt * 11);
   }
 
-  _collide() {
-    const R = 0.66;
-    const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
-    for (const off of [0.5, -0.45]) {
-      const cx = this.x + sh * off, cz = this.z + ch * off;
-      const gx = Math.floor(cx / 4), gz = Math.floor(cz / 4);
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        const l = this.grid.get(`${gx + dx},${gz + dz}`); if (!l) continue;
-        for (const c of l) this._resolve(cx, cz, c.x, c.z, R + c.r, off, c.tire ? 0.35 : 0.15);
-      }
-      for (const b of this.boxes) {
-        const ddx = cx - b.x, ddz = cz - b.z;
-        if (ddx * ddx + ddz * ddz > 400) continue;
-        const c = Math.cos(b.rot), s = Math.sin(b.rot);
-        // a espacio local de la caja (inversa de rotY)
-        const lx = ddx * c - ddz * s, lz = ddx * s + ddz * c;
-        const qx = clamp(lx, -b.hx, b.hx), qz = clamp(lz, -b.hz, b.hz);
-        const wx = b.x + qx * c + qz * s, wz = b.z - qx * s + qz * c;
-        this._resolve(cx, cz, wx, wz, R, off, 0.1);
-      }
-    }
-  }
-
-  _resolve(cx, cz, px, pz, minD, off, e) {
-    let nx = cx - px, nz = cz - pz;
-    const dist = Math.hypot(nx, nz);
-    if (dist >= minD || dist < 1e-6) return;
-    nx /= dist; nz /= dist;
-    const pen = minD - dist;
+  // choque contra algo fijo: n apunta hacia el kart, off = posición del contacto a lo largo del chasis
+  hit(nx, nz, pen, off, e, mu = 0.3) {
     this.x += nx * pen; this.z += nz * pen;
-    // velocidad en mundo
     const sh = Math.sin(this.heading), ch = Math.cos(this.heading);
-    const lx = ch, lz = -sh;
-    let wx = this.vx * sh + this.vy * lx, wz = this.vx * ch + this.vy * lz;
-    // velocidad del punto de contacto (incluye giro)
-    const vn = wx * nx + wz * nz;
-    if (vn < 0) {
-      const j = -(1 + e) * vn;
-      wx += nx * j; wz += nz * j;
-      // fricción tangencial
-      const tx = -nz, tz = nx; const vt = wx * tx + wz * tz;
-      wx -= tx * vt * 0.25; wz -= tz * vt * 0.25;
-      this.vx = wx * sh + wz * ch; this.vy = wx * lx + wz * lz;
-      // par: impacto fuera del CdG
-      const ox = sh * off, oz = ch * off;
-      this.r += KART.mass * (oz * nx - ox * nz) * j / KART.Iz * 0.35;
-      this.r = clamp(this.r, -4, 4) * 0.85;
-      this.impact = Math.max(this.impact, Math.min(1, -vn / 8));
+    const ox = sh * off + -nx * 0.6, oz = ch * off + -nz * 0.6;               // brazo hasta el contacto
+    let wx = this.vx * sh + this.vy * ch, wz = this.vx * ch - this.vy * sh;
+    const vn = (wx + this.r * oz) * nx + (wz - this.r * ox) * nz;             // incluye el giro
+    if (vn >= 0) return 0;
+    const cr = oz * nx - ox * nz, j = -(1 + e) * vn / (1 / KART.mass + cr * cr / KART.Iz * 0.6);
+    const tx = -nz, tz = nx, vt = wx * tx + wz * tz, jt = clamp(-vt * KART.mass * 0.4, -mu * j, mu * j);
+    wx += (nx * j + tx * jt) / KART.mass; wz += (nz * j + tz * jt) / KART.mass;
+    this.vx = wx * sh + wz * ch; this.vy = wx * ch - wz * sh;
+    this.r = clamp(this.r + cr * j / KART.Iz * 0.6, -4.5, 4.5);
+    this.omega = this.vx / KART.wheelR;
+    this.impact = Math.max(this.impact, Math.min(1, -vn / 8));
+    return -vn;
+  }
+}
+
+// ---------- obstáculos: postes (círculos), muros de neumáticos (segmentos) y edificios (cajas) ----------
+export class Walls {
+  constructor() { this.cell = 6; this.g = new Map(); this.id = 0; }
+  _put(x0, z0, x1, z1, o) {
+    o.id = this.id++; o.stamp = -1;
+    for (let i = Math.floor(x0 / this.cell); i <= Math.floor(x1 / this.cell); i++) for (let j = Math.floor(z0 / this.cell); j <= Math.floor(z1 / this.cell); j++) {
+      const k = (i + 512) * 1024 + j + 512; let l = this.g.get(k); if (!l) this.g.set(k, l = []); l.push(o);
     }
   }
+  circle(x, z, r, e = 0.15) { this._put(x - r - 1.2, z - r - 1.2, x + r + 1.2, z + r + 1.2, { ax: x, az: z, bx: x, bz: z, r, e }); }
+  segment(ax, az, bx, bz, r, e = 0.3) { this._put(Math.min(ax, bx) - r - 1.2, Math.min(az, bz) - r - 1.2, Math.max(ax, bx) + r + 1.2, Math.max(az, bz) + r + 1.2, { ax, az, bx, bz, r, e }); }
+  quad(q) { for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; this.segment(a[0], a[1], b[0], b[1], 0.12, 0.1); } }
+  collide(k) {
+    const sh = Math.sin(k.heading), ch = Math.cos(k.heading), R = 0.62;
+    for (const off of [0.42, -0.36]) {
+      const cx = k.x + sh * off, cz = k.z + ch * off;
+      const l = this.g.get((Math.floor(cx / this.cell) + 512) * 1024 + Math.floor(cz / this.cell) + 512); if (!l) continue;
+      for (const o of l) {
+        const ex = o.bx - o.ax, ez = o.bz - o.az, q = ex * ex + ez * ez, u = q > 0 ? clamp(((cx - o.ax) * ex + (cz - o.az) * ez) / q, 0, 1) : 0;
+        const nx = cx - o.ax - ex * u, nz = cz - o.az - ez * u, D = Math.hypot(nx, nz), md = R + o.r;
+        if (D < md && D > 1e-5) k.hit(nx / D, nz / D, md - D, off, o.e);
+      }
+    }
+  }
+}
+
+// choque entre dos karts (dos círculos por kart)
+export function collideKarts(a, b) {
+  const dx = a.x - b.x, dz = a.z - b.z; if (dx * dx + dz * dz > 5) return 0;
+  let hit = 0;
+  for (const oa of [0.42, -0.36]) for (const ob of [0.42, -0.36]) {
+    const ax = a.x + Math.sin(a.heading) * oa, az = a.z + Math.cos(a.heading) * oa, bx = b.x + Math.sin(b.heading) * ob, bz = b.z + Math.cos(b.heading) * ob;
+    let nx = ax - bx, nz = az - bz; const D = Math.hypot(nx, nz); if (D > 1.2 || D < 1e-5) continue;
+    nx /= D; nz /= D; const pen = (1.2 - D) / 2;
+    a.x += nx * pen; a.z += nz * pen; b.x -= nx * pen; b.z -= nz * pen;
+    const V = (k) => { const s = Math.sin(k.heading), c = Math.cos(k.heading); return [k.vx * s + k.vy * c, k.vx * c - k.vy * s]; };
+    const va = V(a), vb = V(b), vn = (va[0] - vb[0]) * nx + (va[1] - vb[1]) * nz; if (vn >= 0) continue;
+    const j = -1.25 * vn / 2, S = (k, v) => { const s = Math.sin(k.heading), c = Math.cos(k.heading); k.vx = v[0] * s + v[1] * c; k.vy = v[0] * c - v[1] * s; };
+    S(a, [va[0] + nx * j, va[1] + nz * j]); S(b, [vb[0] - nx * j, vb[1] - nz * j]);
+    const spin = (k, o, sg) => { const cr = (Math.cos(k.heading) * o * nx - Math.sin(k.heading) * o * nz) * sg; k.r = clamp(k.r + cr * j * KART.mass / KART.Iz * 0.35, -3, 3); };
+    spin(a, oa, 1); spin(b, ob, -1);
+    hit = Math.max(hit, -vn);
+  }
+  return hit;
 }

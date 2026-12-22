@@ -1,33 +1,51 @@
-# Cáceres Kart · Simulador WebGPU
+# Cáceres Kart · Simulador
 
-Simulador de karts del circuito de Cáceres Kart (Torreorgaz), con el trazado real (≈1.050 m) reconstruido desde la vista satélite. Kart modelado y horneado en Blender, físicas propias y render en WebGPU sin librerías (con respaldo WebGL2 para navegadores sin WebGPU).
+Simulador de karts del circuito real de Cáceres Kart (Torreorgaz), pensado para el móvil. Sin librerías ni paso de compilación: módulos de JavaScript y WebGL2.
 
 **Jugar:** https://marioherrera97.github.io/caceres-kart/
 
-Funciona en cualquier navegador actual: usa WebGPU si está disponible (Chrome/Edge, Chrome Android, Safari iOS 26+) y si no WebGL2 (iPhone con iOS 15–18, Firefox, etc.).
+## Qué es real y qué es aproximado
+
+| Elemento | De dónde sale |
+|---|---|
+| Trazado y anchura | Bordes del asfalto medidos sobre la ortofoto PNOA (1.041 m, entre 6,5 y 9,3 m de ancho) |
+| Cuestas y peraltes | LiDAR PNOA de 2023 a 1 m dentro del recinto, MDT05 fuera |
+| Color del suelo, caminos, roderas | Ortofoto PNOA (14 cm/píxel cerca, 1 m lejos) |
+| Árboles, edificios, coches, valla, pórticos | Posición tomada de la ortofoto; alturas de árboles del modelo de vegetación del IGN |
+| Horizonte | Perfil de las sierras calculado con el MDT del IGN hasta 58 km |
+| Muros de neumáticos, banderas, parrilla | Colores y colocación según fotos del circuito; la posición exacta es aproximada |
+| Fachadas, alturas de edificios, bordes de hormigón | Aproximados |
+| Física | Modelo propio de cuatro ruedas; no está calibrado con telemetría de los karts reales |
 
 ## Controles
 
-| PC | Móvil | Acción |
+| Móvil | PC | Acción |
 |---|---|---|
-| W / ↑ | botón verde | Acelerar |
-| S / ↓ | botón rojo | Frenar · marcha atrás parado |
-| A D / ← → | arrastrar en la mitad izquierda | Dirección |
-| C | 🎥 | Cámara (persecución · casco · TV · dron · volante) |
-| R | ↺ | Volver a la pista |
-| V · clic en el minimapa | 🗺 | Sobrevolar el circuito (recorrido o panorámica) |
-| P / Esc | ❚❚ | Pausa |
-| O | — | Piloto automático |
+| Pedal de gas | W / ↑ | Acelerar (baja el dedo para soltar poco a poco) |
+| Pedal de freno | S / ↓ | Frenar · marcha atrás parado |
+| Volante, inclinar o botones | A D / ← → | Dirección |
+| Cámara | C | Casco, volante, persecución, TV, dron |
+| Flecha circular | R | Volver a la pista |
+| Pausa | P / Esc | Pausa y ajustes |
+| Minimapa | V | Sobrevolar el circuito |
+| Ajustes | T · L · G · M | Ayudas · trazada · fantasma · sonido |
+| — | O | Piloto automático (no cuenta para el récord) |
 
-También funciona con mando (stick izquierdo, RT acelera, LT frena, Y cámara). El mejor tiempo y el fantasma se guardan en tu navegador.
+También funciona con mando. En la dirección: `?demo` arranca con piloto automático, `?demo=race` una carrera, `&cam=0…4` elige cámara y `&q=baja|media|alta` los gráficos.
 
-## Relieve del circuito
+## Física (`src/physics.js`)
 
-Obra derivada de [LiDAR-PNOA-cob3 2022-2025](https://centrodedescargas.cnig.es/CentroDescargas/detalleArchivo?sec=11991457), ortofoto PNOA y MDT05 IGN, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) [scne.es](https://www.scne.es/). La tesela de Extremadura de 2023 cubre toda la pista. Se filtran los retornos de suelo, se descartan valores atípicos locales y se suaviza una rejilla de 1 m. El MDT05 completa el entorno exterior. Se conserva la longitud del simulador y se ajustan las coordenadas de muestreo a la ortofoto.
+Chasis rígido sobre cuatro ruedas a 240 pasos por segundo. Cada rueda tiene su carga, su superficie y su deslizamiento. El eje trasero es macizo, así que el kart subvira hasta que el avance de la dirección descarga la rueda trasera interior. Motor y freno actúan solo detrás. Los bordes, la hierba y los baches levantan las ruedas de verdad.
 
-El eje va de 430,01 a 436,28 m de altitud, con 6,28 m de desnivel calculado antes de redondear. El 95 % de los 39.847 puntos de suelo seleccionados dentro del trazado queda a menos de 4,1 cm de la superficie interpolada. Es una medida de ajuste a la propia nube, no una certificación topográfica.
+## Regenerar los datos
 
+```
+python3 tools/build_scene.py carpeta_descargas    # ortofoto, relieve, árboles, edificios, horizonte
+python3 tools/build_assets.py carpeta_descargas   # cielo, follaje, ruido y kart ligero de los rivales
+```
 
-## Vista de casco
+## Créditos
 
-Pulsa C para cambiar de vista. Casco ofrece un campo más amplio y Volante acerca los instrumentos. El volante y los guantes giran juntos. La pantalla muestra velocidad, revoluciones y vuelta. El conjunto para primer plano se carga aparte y mantiene la cámara sencilla como respaldo. Para arrancar directamente en esta vista con el piloto automático, añade `?demo&cam=4` a la dirección.
+- Obra derivada de LiDAR-PNOA-cob3 2022-2025, ortofoto PNOA, MDT05/25/200 y MDSn, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) [scne.es](https://www.scne.es/).
+- Cielo: «Kloofendal 48d Partly Cloudy (Pure Sky)», Poly Haven, CC0.
+- Kart y puesto de conducción modelados en Blender.
