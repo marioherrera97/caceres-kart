@@ -82,7 +82,7 @@ async function boot() {
   loadCockpit(renderer).then((c) => { cockpit = c; }).catch((e) => console.warn('Volante', e));
 
   kart = new Kart(track, world.walls, { model: cfg.model }); me = { k: kart, v: {}, p: {} }; fx = new Effects(renderer); scene3.fx = fx.objects;
-  { const b = buildLine(track, profiles.k400); lineMesh = renderer.createMesh(b.vertices, b.indices); }
+  { const M = MODELS.k400, b = buildLine(track, track.speedProfile({ ay: 11, brake: 3.6, grade, bank, power: M.power / KART.mass, amax: 4.5, vmax: M.vRef })); /* amarillo: basta con soltar el gas */ lineMesh = renderer.createMesh(b.vertices, b.indices); }
   const quad = (hw, hl) => new Float32Array([[-hw, -hl, 0, 0], [hw, -hl, 1, 0], [hw, hl, 1, 1], [-hw, hl, 0, 1]].flatMap(([x, z, u, v]) => [x, 0, z, 0, 1, 0, u, v, 1, 1, 1])); quadMesh = renderer.createMesh(quad(0.95, 1.25), new Uint16Array([0, 1, 2, 0, 2, 3]));
   { const v = [], n = 14; v.push(0, 0, 0, 0, 0, -1, 0.5, 0.5, 1, 1, 1); for (let i = 0; i <= n; i++) { const a = i / n * 6.2832; v.push(Math.cos(a) * 0.115, Math.sin(a) * 0.115, 0, 0, 0, -1, 0.5, 0.5, 1, 1, 1); } const idx = []; for (let i = 1; i <= n; i++) idx.push(0, i, i + 1); lampMesh = renderer.createMesh(new Float32Array(v), new Uint16Array(idx)); }
   { const [a, b] = SC.road, l = Math.hypot(b[0] - a[0], b[1] - a[1]), d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; trafficObjs = world.traffic.map((m, i) => ({ mesh: renderer.createMesh(m.vertices, m.indices), o: a, d, dir: i % 2 ? 1 : -1, s: -700 + i * 410, v: 21 + i * 1.7 })); }
@@ -111,7 +111,7 @@ async function loadRivalMesh(url) {
 
 // ---------- carrera ----------
 const DRIVERS = [['Nico', [0.55, 0.02, 0.02], [0.9, 0.75, 0.1]], ['Lucía', [0.02, 0.32, 0.10], [0.85, 0.85, 0.85]], ['Paco', [0.75, 0.30, 0.01], [0.03, 0.03, 0.04]], ['Inés', [0.42, 0.05, 0.42], [0.95, 0.5, 0.7]], ['Rubén', [0.02, 0.35, 0.50], [0.9, 0.9, 0.2]]];
-const LEVELS = [{ name: 'Fácil', skill: [0.80, 0.88] }, { name: 'Media', skill: [0.88, 0.95] }, { name: 'Difícil', skill: [0.94, 1.0] }];
+const LEVELS = [{ name: 'Fácil', skill: [0.71, 0.77] }, { name: 'Media', skill: [0.78, 0.86] }, { name: 'Difícil', skill: [0.89, 0.99] }];
 const slot = (i) => { const row = Math.floor(i / 3), col = i % 3; return { idx: N - Math.round(2 + row * 4 + 0.5 + (col % 2) * 1.6 + 1.15), lat: col * 2 - 2 }; };
 
 function start(mode) {
@@ -137,7 +137,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
 function resetToTrack() { const i = kart.proj.i; kart.reset(i, clamp(track.line.lat[i], -2, 2)); state.valid = false; snap(); cam.yaw = null; if (state.mode === 'time') showMsg('Vuelta anulada', 1.4, 'bad'); }
 
 // ---------- vueltas y sectores ----------
-const bestKey = () => `ck_best_v3_${cfg.model}`;
+const bestKey = () => `ck_best_v4_${cfg.model}`;
 function loadBest() { const b = store.get(bestKey(), null); state.best = b?.time ?? null; state.ghost = b?.ghost ?? null; state.bestSplits = b?.splits ?? null; }
 function updateLaps(now) {
   const s = kart.proj.s; if (state.prevS == null) { state.prevS = s; return; }

@@ -21,19 +21,20 @@ export const KART = {
   CdA: 0.62, rho: 1.2,
   wheelR: 0.14, axleI: 0.42,
   reverseMax: 3.3,
-  F: { C: 1.42, sp: 0.150, grip: 0.97 }, // goma delantera: pico de deslizamiento y caída
-  R: { C: 1.26, sp: 0.135, grip: 1.03 }, // trasera más ancha, más progresiva
+  F: { C: 1.42, sp: 0.150, grip: 1.00 }, // goma delantera: pico de deslizamiento y caída
+  R: { C: 1.26, sp: 0.150, grip: 1.16 }, // trasera más ancha, más progresiva
   loadSens: 0.075,       // pierde algo de coeficiente al cargarla
   surf: {
-    track: { mu: 1.66, roll: 0.016, amp: 0.0015, name: 'track' },
-    curb: { mu: 1.50, roll: 0.022, amp: 0.004, name: 'curb' },
-    dirt: { mu: 0.86, roll: 0.075, amp: 0.0045, name: 'dirt' },
-    grass: { mu: 0.66, roll: 0.125, amp: 0.0065, name: 'grass' },
+    track: { mu: 1.76, roll: 0.016, amp: 0.0015, name: 'track' },
+    curb: { mu: 1.70, roll: 0.020, amp: 0.003, name: 'curb' },
+    dirt: { mu: 1.25, roll: 0.035, amp: 0.0035, name: 'dirt' },
+    grass: { mu: 0.95, roll: 0.085, amp: 0.005, name: 'grass' },
   },
 };
+// empuje ya escalado a la masa del modelo: un kart de alquiler con piloto ronda los 200-240 kg, no 155
 export const MODELS = {
-  k400: { name: '400 cc · 13 CV', power: 9600, maxDrive: 940, vRef: 27.5 },
-  k270: { name: '270 cc · 9 CV', power: 6700, maxDrive: 700, vRef: 23.5 },
+  k400: { name: '400 cc · 13 CV', power: 7600, maxDrive: 760, vRef: 24.5 },
+  k270: { name: '270 cc · 9 CV', power: 5500, maxDrive: 590, vRef: 21 },
 };
 export const RPM_MAX = 6200;
 
@@ -112,6 +113,7 @@ export class Kart {
       if (A.yaw > 0) { const fl = Math.atan2(this.vy + K.a * this.r, this.vx), lim = K.F.sp * (1.9 - 0.75 * A.yaw); target = clamp(target, fl - lim, fl + lim); }
       thr *= 1 - A.tc * clamp((this.slipR - 0.13) * 5, 0, 0.75);              // control de tracción
       brk *= 1 - A.abs * clamp((this.slipR - 0.12) * 6, 0, 0.8);              // antibloqueo
+      brk *= 1 - A.yaw * 0.55 * clamp(Math.abs(this.ay) / 9 - 0.25, 0, 1);    // frenar girando no descoloca la trasera
     }
     target = clamp(target, -K.maxSteer, K.maxSteer);
     const rate = (input.steerRate ?? 5.5) * (0.55 + 0.45 * clamp((16 - v) / 10, 0, 1));
@@ -153,7 +155,10 @@ export class Kart {
       if (this.vx > 0.35 || this.omega * K.wheelR > 0.5) Tb = this.brake * 205;
       else if (this.throttle <= 0.01) T = -this.brake * 78 * clamp((K.reverseMax + this.vx) / 1.2, 0, 1); // marcha atrás
     }
-    if (this.throttle < 0.05 && this.vx > 3) Tb += 9 + 0.55 * this.vx;        // freno motor
+    // retención al soltar el gas: en un kart de alquiler (motor, eje macizo y goma dura) basta para casi todas
+    // las curvas. Una parte frena el eje y el resto el kart entero, para que no descoloque la trasera.
+    const hold = this.vx > 1.5 ? (1 - clamp(this.throttle / 0.25, 0, 1)) * clamp((this.vx - 1.5) / 4, 0, 1) : 0;
+    Tb += hold * (16 + 0.7 * this.vx);
     if (input.handbrake) Tb += 420;
 
     // ---------- fuerzas de cada rueda ----------
@@ -189,7 +194,7 @@ export class Kart {
     this.slipF += (slipF - this.slipF) * Math.min(1, dt * 40); this.slipR += (slipR - this.slipR) * Math.min(1, dt * 40); this.slip = Math.max(this.slipF, this.slipR);
     this.temp += (clamp(0.35 + heat * 4.5e-5, 0, 1.15) - this.temp) * dt * 0.035;
 
-    const drag = 0.5 * K.rho * K.CdA * v;
+    const drag = 0.5 * K.rho * K.CdA * v + hold * K.mass * 1.75 / Math.max(v, 1.5);
     sampleTerrain(this.x, this.z, ter);
     const gF = ter[1] * sh + ter[2] * ch, gL = ter[1] * ch - ter[2] * sh;
     this.gradF = gF; this.gradL = gL;
